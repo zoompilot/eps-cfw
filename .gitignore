@@ -13,5 +13,4 @@ __pycache__/
 flash_driver/*.lst
 # your own inputs, if you keep them near the repo
 *.bin
-!flash_driver/flashdrv*.bin
 env.sh

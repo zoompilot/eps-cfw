@@ -107,7 +107,10 @@ CAL` runs the proof suite. These are long runs.
 ## Flash driver
 
 `flash_driver/` is a RAM flash driver for the unit's boot loader, written and assembled here (`flashdrv.s`,
-`sh2asm.py`, `build.py`). The eleven `.bin` files are rebuilt byte-exact from source (`SHA256SUMS`). `DESIGN.md` gives
+`sh2asm.py`, `build.py`). `python3 build.py` builds the eleven `.bin` files; `SHA256SUMS` (tracked) pins their
+bytes. The binaries themselves are not tracked: each contains the standard SH register save/restore sequence
+(push r8-r14 and pr, and its reverse), which is 16 bytes long and also occurs in the stock image, so
+`check_clean.py` would flag them. `DESIGN.md` gives
 the design, the boot call contract and its open risks. It has run in an emulator with a model of the flash controller
 and in `sim_driver.py`; it has not run on hardware.
 
