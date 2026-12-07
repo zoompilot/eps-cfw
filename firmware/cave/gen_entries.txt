@@ -1,0 +1,2 @@
+main cave_entry 0004bb00 000490cc 0004a43a
+seed seed_entry 0004bb40 00048c00 0004b734
