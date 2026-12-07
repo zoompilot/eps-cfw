@@ -59,7 +59,7 @@ Copy `env.example.sh` to `env.sh`, fill in your paths, and `. ./env.sh`.
 | `EPS_SPEC_DIR` | everything | `spec25` in this repo (set it always) |
 | `EPS_STOCK_IMAGE` | build, emulator, checks | your own stock image backup, 0x60000 bytes |
 | `SH_TC` | cave build, builder | sh-elf gcc and binutils install prefix |
-| `SH2A_EMU` | emulator runs | an SH-2A emulator with the EPS peripheral models (`sh2a.py`, `replay.py`, ...) |
+| `SH2A_EMU` | emulator runs | the `sh2a_emu` folder of [zoompilot/sh2a-eps-emu](https://github.com/zoompilot/sh2a-eps-emu) at commit `ead92b4` (the version these results were produced with) |
 | `EPS_STOCK_SRAM`, `EPS_STOCK_EEPROM` | whole-firmware runs | RAM seed and data-flash images from your own unit |
 | `EPS_DRIVES_DIR` | whole-firmware runs | recorded CAN segments to replay: `279.pkl`, `cx5_0.pkl`, `29a.pkl` |
 | `EPS_CAPSTONE_PY` | builder check 4.19 | a python with capstone (second disassembler) |

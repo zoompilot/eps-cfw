@@ -9,7 +9,8 @@ export EPS_SPEC_DIR=$R/spec25                       # always set: several tools 
 export EPS_STOCK_IMAGE=/path/to/your/KSD5-3210X-C-00_backup.bin   # required, sha256 a7cb3861...6528c
 export SH_TC=/path/to/sh-elf/install                # sh-elf gcc + binutils prefix (bin/sh-elf-gcc ...)
 # whole-firmware emulator runs only
-export SH2A_EMU=/path/to/sh2a-eps-emu/sh2a_emu      # SH-2A emulator (python package folder with sh2a.py, replay.py)
+# git clone https://github.com/zoompilot/sh2a-eps-emu && git -C sh2a-eps-emu checkout ead92b4
+export SH2A_EMU=/path/to/sh2a-eps-emu/sh2a_emu      # SH-2A emulator, pinned at ead92b4
 export EPS_STOCK_SRAM=/path/to/your/sram_seed.bin   # RAM seed image for the emulator, from your own unit
 export EPS_STOCK_EEPROM=/path/to/your/dataflash.bin # data-flash image, from your own unit
 export EPS_DRIVES_DIR=/path/to/your/drives          # replay segments 279.pkl, cx5_0.pkl, 29a.pkl
