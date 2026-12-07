@@ -103,7 +103,8 @@ cd flash_driver && python3 build.py && shasum -a 256 -c SHA256SUMS && python3 si
 - The column model above 3 Hz, near full lock, and at highway stiffness.
 - Tracking above about 54 km/h is behind stock in simulation.
 
-No image has a proof stamp yet. `proof/criteria.md` has the rules and `DECISIONS.md` lists the limits we accepted.
+`cal_target_r5` (`a2785ae3`) passes every proof and has a stamp. It's the first test image. `proof/criteria.md` has the
+rules and `DECISIONS.md` lists the limits we accepted.
 
 ## License
 
