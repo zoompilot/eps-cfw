@@ -1,0 +1,611 @@
+#!/usr/bin/env python3
+"""
+Copyright (c) 2026-, Zeph Leggett.
+
+This file is part of zoompilot and is licensed under the MIT License.
+See the LICENSE.md file in the root directory for more details.
+
+WP7 part C: negative controls for build_m1.py, plus one positive build and the determinism check.
+
+  python3 -I test_build_m1.py [-v]        (env WP7_CAVE_DIR overrides the cave snapshot; default ../firmware/out/cave)
+  pytest -n 10 test_build_m1.py           (EPS_SPEC_DIR = eps_angle/spec25)
+
+Every negative control asserts the exact check id that refuses, and that no image file was written. Mutated stock
+images and caves live under out/tests/ (git-ignored). A mutated stock image is a different image, so those tests pin
+build_m1.STOCK_SHA256 to its hash for the duration of the test: that isolates the later check under test from 1.2.
+"""
+import json
+import os
+import shutil
+import struct
+import sys
+import unittest
+from unittest import mock
+
+sys.dont_write_bytecode = True                             # no __pycache__ in the read-only spec/firmware/emulator dirs
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import build_m1 as B  # noqa: E402
+
+CAVE = os.environ.get("WP7_CAVE_DIR", os.path.join(os.path.dirname(HERE), "firmware", "out", "cave"))   # firmware/build.sh
+SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(B.EA, "spec25"))
+TMP = os.path.join(HERE, "out", "tests")
+CAL = "cal_first_drive"
+
+
+def quiet(*_a, **_k):
+  pass
+
+
+def mods():
+  """(consts, cal_sources, angle_ref_mazda) of SPEC, loaded the way the builder loads them."""
+  b = B.Build(B.parse_args(["--checklist", "--spec", SPEC]), log=quiet)
+  b.load_spec()
+  return b.C, b.CS, b.A
+
+
+def cave_decode(cave=CAVE):
+  blob = open(os.path.join(cave, "cave.bin"), "rb").read()
+  elf = B.S.read_elf(open(os.path.join(cave, "cave.elf"), "rb").read())
+  tx = elf["sections"][".text"]
+  fs = sorted(v for v in elf["symbols"].values() if tx[0] <= v < tx[0] + tx[1])
+  return blob, elf, fs, B.S.decode_cave(blob, tx[0], tx[0] + tx[1], fs)
+
+
+def images_in(d):
+  return [f for f in os.listdir(d) if f.endswith(".bin")] if os.path.isdir(d) else []
+
+
+class Base(unittest.TestCase):
+  @classmethod
+  def setUpClass(cls):
+    os.makedirs(TMP, exist_ok=True)
+    cls.stock = open(B.DEF_STOCK, "rb").read()
+
+  def setUp(self):
+    self.out = os.path.join(TMP, self.id().split(".")[-1])
+    shutil.rmtree(self.out, ignore_errors=True)
+    os.makedirs(self.out)
+    self.build_out = os.path.join(self.out, "img")
+
+  def argv(self, *extra, stock=None, cave=CAVE, cal=CAL, mode="--test", spec=SPEC):
+    a = ["--cave-dir", cave, "--cal", cal, mode, "--out", self.build_out, "--spec", spec]
+    if stock:
+      a += ["--stock", stock]
+    return a + list(extra)
+
+  def refuse(self, cid, argv, contains=None):
+    """Run the builder; it must raise BuildError naming check `cid` and write no image."""
+    with self.assertRaises(B.BuildError) as cm:
+      B.run(argv, log=quiet)
+    msg = str(cm.exception)
+    self.assertTrue(msg.startswith(cid + " ") or (cid == "car" and msg.startswith("car build refused")) or
+                    (cid == "put" and msg.startswith("refused:")), f"expected {cid}, got: {msg}")
+    if contains:
+      self.assertIn(contains, msg)
+    self.assertEqual(images_in(self.build_out), [], "an image was written although the build was refused")
+    return msg
+
+  def stock_variant(self, mutate, reseal=True):
+    """A mutated stock image, re-sealed (so 2.7-2.9 pass and the later check is the one under test) unless
+    reseal=False."""
+    img = bytearray(self.stock)
+    mutate(img)
+    if reseal:
+      B.seal(img)
+    p = os.path.join(self.out, "stock_variant.bin")
+    open(p, "wb").write(img)
+    return p, B.sha(bytes(img))
+
+  def cave_variant(self, patches):
+    """patches: [(flash address, new bytes)] applied to cave.bin and to the same bytes of cave.elf; cave.sha256 is
+    rewritten so 4.1 passes and the later check is the one under test."""
+    d = os.path.join(self.out, "cave")
+    os.makedirs(d, exist_ok=True)
+    blob = bytearray(open(os.path.join(CAVE, "cave.bin"), "rb").read())
+    elf = bytearray(open(os.path.join(CAVE, "cave.elf"), "rb").read())
+    secs = B.S.read_elf(bytes(elf))["sections"]
+    for addr, nb in patches:
+      blob[addr - 0x4BB00:addr - 0x4BB00 + len(nb)] = nb
+      for name in (".text", ".rodata"):
+        sa, sz, off = secs[name][:3]
+        if sa <= addr < sa + sz:
+          elf[off + addr - sa:off + addr - sa + len(nb)] = nb
+    open(os.path.join(d, "cave.bin"), "wb").write(blob)
+    open(os.path.join(d, "cave.elf"), "wb").write(elf)
+    os.makedirs(os.path.join(d, "src"), exist_ok=True)
+    for f in os.listdir(os.path.join(CAVE, "src")):
+      shutil.copyfile(os.path.join(CAVE, "src", f), os.path.join(d, "src", f))
+    open(os.path.join(d, "cave.sha256"), "w").write(f"{B.sha(bytes(blob))}  cave.bin\n{B.sha(bytes(elf))}  cave.elf\n")
+    return d
+
+
+class Negative(Base):
+  # 1 ----------------------------------------------------------------------------------------------------------------
+  def test_01_wrong_stock_hash(self):
+    p, _ = self.stock_variant(lambda im: im.__setitem__(0x30000, im[0x30000] ^ 1), reseal=False)
+    self.refuse("1.2", self.argv(stock=p))
+
+  def test_01b_wrong_stock_size(self):
+    p = os.path.join(self.out, "short.bin")
+    open(p, "wb").write(self.stock[:-2])
+    self.refuse("1.1", self.argv(stock=p))
+
+  # 2 ----------------------------------------------------------------------------------------------------------------
+  def test_02_byte_changed_in_hook_site(self):
+    p, h = self.stock_variant(lambda im: struct.pack_into(">I", im, 0x490CC, 0x0004A43C))
+    with mock.patch.object(B, "STOCK_SHA256", h):
+      self.refuse("2.1", self.argv(stock=p))
+
+  def test_02b_byte_changed_in_swid_site(self):
+    p, h = self.stock_variant(lambda im: im.__setitem__(0x37ED7, 0x2B))
+    with mock.patch.object(B, "STOCK_SHA256", h):
+      self.refuse("2.4", self.argv(stock=p))
+
+  def test_02c_checksum_word_not_stock(self):
+    p, h = self.stock_variant(lambda im: struct.pack_into(">I", im, 0x1FFE4, 0x36CB9B5C), reseal=False)
+    with mock.patch.object(B, "STOCK_SHA256", h):
+      self.refuse("2.8", self.argv(stock=p))
+
+  # 3 ----------------------------------------------------------------------------------------------------------------
+  def test_03_non_ff_cave_area(self):
+    p, h = self.stock_variant(lambda im: im.__setitem__(0x4F800, 0x00))
+    with mock.patch.object(B, "STOCK_SHA256", h):
+      self.refuse("2.6", self.argv(stock=p))
+
+  # 4 ----------------------------------------------------------------------------------------------------------------
+  def test_04_cave_overlaps_calibration(self):
+    C = mods()[0]
+    real = B.Build.step4_cave
+    orig = C.CAL_ADDR
+    end = B.S.read_elf(open(os.path.join(CAVE, "cave.elf"), "rb").read())["sections"][".rodata"]
+
+    def shrink(self_):
+      self_.C.CAL_ADDR = (end[0] + end[1] - 0x100) & ~3      # inside the cave: the calibration would overlap it
+      return real(self_)
+    try:
+      with mock.patch.object(B.Build, "step4_cave", shrink):
+        self.refuse("4.7", self.argv())
+    finally:
+      C.CAL_ADDR = orig
+
+  def test_04b_cave_bin_not_its_elf(self):
+    d = self.cave_variant([])
+    b = bytearray(open(os.path.join(d, "cave.bin"), "rb").read())
+    b[0x100] ^= 0x01
+    open(os.path.join(d, "cave.bin"), "wb").write(b)
+    self.refuse("4.1", self.argv(cave=d))
+    open(os.path.join(d, "cave.sha256"), "w").write(
+      f"{B.sha(bytes(b))}  cave.bin\n{B.sha(open(os.path.join(d, 'cave.elf'), 'rb').read())}  cave.elf\n")
+    self.refuse("4.6", self.argv(cave=d))
+
+  # 5 ----------------------------------------------------------------------------------------------------------------
+  def test_05_forbidden_address_in_cave(self):
+    # the first movi20 in _snapshot (main entry only) that loads an allowed stock read 0xFFF85xxx: make it load
+    # 0xFFF85000 (in no allowed list). The main entry's walk refuses it.
+    A = mods()[2]
+    reads = {a_ for a_, k_ in A.SNAPSHOT}
+    _, elf, fs, r = cave_decode()
+    lo = elf["symbols"]["_snapshot"]
+    hi = min(v for v in fs if v > lo)
+    a = next(a_ for a_, k_, v_ in r["consts"] if k_ == "movi20" and v_ in reads and v_ >> 12 == 0xFFF85 and lo <= a_ < hi)
+    d = self.cave_variant([(a + 2, struct.pack(">H", 0x5000))])
+    self.refuse("4.10a", self.argv(cave=d), "0xfff85000")
+
+  def test_05b_trampoline_jumps_elsewhere(self):
+    blob = open(os.path.join(CAVE, "cave.bin"), "rb").read()
+    lit = 0x4BB00 + B.S.find_all(blob, struct.pack(">I", B.LKAS_OUTPUT))[0]
+    d = self.cave_variant([(lit, struct.pack(">I", 0x0004A440))])
+    self.refuse("4.10a", self.argv(cave=d), "jump target")
+
+  def test_05c_forbidden_instruction(self):
+    # put `ldc r0,sr` (400e) over the nop slot of the trampoline's rts/jmp area: a forbidden class
+    blob = open(os.path.join(CAVE, "cave.bin"), "rb").read()
+    a = next(i for i in range(0x20, 0x200, 2) if blob[i:i + 2] == b"\x00\x09")
+    d = self.cave_variant([(0x4BB00 + a, bytes.fromhex("400e"))])
+    self.refuse("4.9", self.argv(cave=d))
+
+  # 6 ----------------------------------------------------------------------------------------------------------------
+  def test_06_build_id_differs(self):
+    # the `mov #BUILD_ID,Rn` in _frame_slow whose value is stored to tx_slow[4]: change it to BUILD_ID + 1
+    C = mods()[0]
+    blob, elf, fs, r = cave_decode()
+    lo = elf["symbols"]["_frame_slow"]
+    hi = min(v for v in fs if v > lo)
+    ea = C.STATE_BASE + C.STATE_FIELDS["tx_slow"][0] + 4
+    cands = [a for a in sorted(r["insns"]) if lo <= a < hi and blob[a - 0x4BB00] >> 4 == 0xE
+             and blob[a + 1 - 0x4BB00] == C.BUILD_ID]
+    hit = None
+    for a in cands:
+      b2 = bytearray(blob)
+      b2[a + 1 - 0x4BB00] = C.BUILD_ID + 1
+      r2 = B.S.decode_cave(bytes(b2), 0x4BB00, 0x4BB00 + elf["sections"][".text"][1], fs)
+      if B.S.const_byte_stores(bytes(b2), 0x4BB00, r2, lo, hi, ea) == [C.BUILD_ID + 1]:
+        hit = a
+        break
+    self.assertIsNotNone(hit, "no BUILD_ID store found to mutate")
+    d = self.cave_variant([(hit + 1, bytes([C.BUILD_ID + 1]))])
+    self.refuse("4.16", self.argv(cave=d), f"binary [{C.BUILD_ID + 1}]")
+
+  # 7 ----------------------------------------------------------------------------------------------------------------
+  def test_07_calibration_fails_validate_cal(self):
+    C, CS, _ = mods()
+
+    def bad():
+      o, t = CS.SOURCES[CAL]()
+      o = dict(o, d_max=C.STOCK_OUT_CLAMP + 1)
+      return o, t
+    with mock.patch.dict(CS.SOURCES, {"cal_bad": bad}):
+      self.refuse("5.1", self.argv(cal="cal_bad"))
+
+  def test_07b_unknown_calibration(self):
+    self.refuse("5.1", self.argv(cal="cal_nonexistent"))
+
+  def test_07c_serialised_block_tampered(self):
+    C = mods()[0]
+    real = C.serialise_cal
+
+    def flip(cal, for_car=False):
+      b = bytearray(real(cal, for_car=for_car))
+      b[0x40] ^= 0x01
+      return bytes(b)
+    with mock.patch.object(C, "serialise_cal", flip):
+      self.refuse("5.5", self.argv())
+
+  # 8 ----------------------------------------------------------------------------------------------------------------
+  def test_08_for_car_with_refused_calibration(self):
+    msg = self.refuse("5.2", self.argv(mode="--for-car"))
+    self.assertIn("for_car=True", msg)
+
+  def test_08a_for_car_confirmed_cal_without_stamp(self):
+    # task 5: cal_fd_r5 passes serialise_cal(for_car=True) and 5.9 (confirmed literally); with no proof stamp and no
+    # owner decision file the car gate refuses, and no image is written
+    msg = self.refuse("car", self.argv(cal="cal_fd_r5", mode="--for-car"))
+    self.assertIn("proof stamp missing", msg)
+    self.assertIn("owner decision file missing", msg)
+
+  def test_08b_for_car_gate_without_stamp_or_owner_file(self):
+    # The car gate on its own (no image is produced: the gate raises before any write). serialise_cal(for_car=True)
+    # is NOT bypassed; the gate is called directly on a test build's state.
+    b = B.run(self.argv(), log=quiet)
+    with self.assertRaises(B.BuildError) as cm:
+      b.car_gate(b.image_sha)
+    self.assertIn("proof stamp missing", str(cm.exception))
+    self.assertIn("owner decision file missing", str(cm.exception))
+
+  def test_08c_for_car_gate_wrong_stamp(self):
+    b = B.run(self.argv(), log=quiet)
+    st = os.path.join(self.out, "stamp.json")
+    ow = os.path.join(self.out, "owner.json")
+    stamp = {"format": B.STAMP_FORMAT, "cave_bin_sha256": b.cave_sha, "cave_elf_sha256": b.elf_sha,
+             "build_id": b.C.BUILD_ID, "cal_version": b.C.CAL_VERSION, "layout_version": b.C.LAYOUT_VERSION,
+             "consts_sha256": b.spec_files["consts.py"], "confirmed_cals_sha256": b.spec_files["confirmed_cals.py"],
+             "spec_dir": b.spec_label, "cal_name": CAL, "cal_id": b.cal_id,
+             "cal_block_sha256": B.sha(b.cal_blob), "image_sha256": b.image_sha,
+             "proofs": [{"id": p, "result": "pass"} for p in B.REQUIRED_PROOFS]}
+    owner = {"format": B.OWNER_FORMAT, "image_sha256": b.image_sha, "cal_name": CAL, "cal_id": b.cal_id,
+             "decision": "approved", "owner": "test", "date": "2026-12-06"}
+    json.dump(stamp, open(st, "w"))
+    json.dump(owner, open(ow, "w"))
+    b.a.proof_stamp, b.a.owner_decision = st, ow
+    b.car_gate(b.image_sha)                    # complete files: the gate itself passes (serialise_cal still refuses)
+    for k, v in (("cave_bin_sha256", "0" * 64), ("image_sha256", "1" * 64), ("cal_id", 1),
+                 ("confirmed_cals_sha256", "2" * 64), ("format", "zoompilot-eps-m1-proof-stamp/1")):
+      json.dump(dict(stamp, **{k: v}), open(st, "w"))
+      with self.assertRaises(B.BuildError):
+        b.car_gate(b.image_sha)
+    json.dump(dict(stamp, proofs=[{"id": p, "result": "pass"} for p in B.REQUIRED_PROOFS[:-1]]), open(st, "w"))
+    with self.assertRaises(B.BuildError) as cm:
+      b.car_gate(b.image_sha)
+    self.assertIn(B.REQUIRED_PROOFS[-1], str(cm.exception))
+    json.dump(stamp, open(st, "w"))
+    json.dump(dict(owner, decision="pending"), open(ow, "w"))
+    with self.assertRaises(B.BuildError):
+      b.car_gate(b.image_sha)
+
+  # 9 ----------------------------------------------------------------------------------------------------------------
+  def test_09_second_hook_value_planted(self):
+    for at in (0x5FF00, 0x5FF01):            # aligned and unaligned
+      p, h = self.stock_variant(lambda im: struct.pack_into(">I", im, at, B.LKAS_OUTPUT))
+      with mock.patch.object(B, "STOCK_SHA256", h):
+        self.refuse("3.1", self.argv(stock=p))
+
+  def test_09b_new_reference_into_cave(self):
+    p, h = self.stock_variant(lambda im: struct.pack_into(">I", im, 0x5FF00, 0x0004C000))
+    with mock.patch.object(B, "STOCK_SHA256", h):
+      self.refuse("3.2", self.argv(stock=p))
+
+  def test_09c_pinned_word_changed(self):
+    p, h = self.stock_variant(lambda im: struct.pack_into(">I", im, 0x43888, 0x0004BAB2))
+    with mock.patch.object(B, "STOCK_SHA256", h):
+      self.refuse("3.2", self.argv(stock=p))
+
+  def test_09d_movi20_into_ram_block(self):
+    # a `movi20 #0xFFF85E00,r1` planted in stock code space (0x5FF00): the brute-force decode finds it
+    p, h = self.stock_variant(lambda im: im.__setitem__(slice(0x5FF00, 0x5FF04), bytes.fromhex("01805e00")))
+    with mock.patch.object(B, "STOCK_SHA256", h):
+      self.refuse("3.3", self.argv(stock=p))
+
+  # 10 ---------------------------------------------------------------------------------------------------------------
+  def test_10_write_into_boot_block_and_protected_areas(self):
+    b = B.Build(B.parse_args(self.argv()), log=quiet)
+    b.load_spec()
+    b.step1_stock()
+    b.step2_sites()
+    b.step3_refs()
+    b.step4_cave()
+    b.step5_cal()
+    b.step6_write()
+    for addr, n, what in ((0x0100, 1, "boot block"), (0x7FFF, 2, "boot block"), (0x4BAB1, 1, "erased gap"),
+                          (0x4BAFF, 2, "erased gap"), (0x55108, 1, "0x55108"), (0x5665A, 2, "LKAS limit table"),
+                          (0x5666C, 2, "LKAS limit table"), (0x1D11A, 2, "monitor twin"), (0x1D12C, 2, "monitor twin"),
+                          (0x4A71E, 4, "clamp"), (0x1D41E, 4, "monitor clamp"), (0x43888, 4, "pinned word"),
+                          (0x48B38, 4, "seed hook instructions"), (0x56438, 2, "re-arm hold")):
+      with self.assertRaises(B.BuildError, msg=f"{addr:#x}") as cm:
+        b.put("test", addr, b"\x00" * n, None)
+      self.assertIn(what, str(cm.exception))
+
+  def test_10b_unattributed_change_caught(self):
+    real = B.Build.step6_write
+
+    def extra(self_):
+      real(self_)
+      self_.img[0x30000] ^= 0x01             # a stray byte, then re-seal so the seals pass
+      B.seal(self_.img)
+    with mock.patch.object(B.Build, "step6_write", extra):
+      self.refuse("7.3", self.argv())
+
+  def test_10c_protected_region_changed_after_write(self):
+    real = B.Build.step6_write
+
+    def bump(self_):
+      real(self_)
+      self_.img[0x5666C] ^= 0x01
+      self_.sites.append(("cave code", 0x5666C, 1, bytes([self_.stock[0x5666C]]), bytes([self_.img[0x5666C]])))
+      B.seal(self_.img)
+    with mock.patch.object(B.Build, "step6_write", bump):
+      self.refuse("7.6", self.argv())
+
+  # 11 ---------------------------------------------------------------------------------------------------------------
+  def test_11_reversed_reseal_order(self):
+    for order in (("sum16", "crc_b", "crc_a"), ("crc_a", "sum16", "crc_b"), ("sum16", "crc_a", "crc_b")):
+      with self.assertRaises(B.BuildError):
+        B.seal(bytearray(self.stock), order)
+    with self.assertRaises(B.BuildError):
+      B.check_seal_order(("crc_a", "crc_b"))
+    # what the order rule protects: with a change inside CRC block B, sealing the sum first leaves a stale sum
+    img = bytearray(self.stock)
+    img[0x15000] ^= 0x01
+    B._apply_seals(img, ("sum16", "crc_a", "crc_b"))
+    res = {n.split()[0] + n.split()[1]: okk for n, _, _, okk in B.verify_seals(img)}
+    self.assertTrue(res["CRC-32A"] and res["CRC-32B"])
+    self.assertFalse(res["SUM-160xC000-0x5FF7F"], "a wrong order must leave the sum stale")
+    img2 = bytearray(self.stock)
+    img2[0x15000] ^= 0x01
+    B.seal(img2)
+    self.assertTrue(all(okk for *_, okk in B.verify_seals(img2)))
+
+  def test_11b_stale_seal_after_build_caught(self):
+    real = B.Build.step6_write
+
+    def stale(self_):
+      real(self_)
+      struct.pack_into(">H", self_.img, 0x5FF80, B.S.u16(self_.stock, 0x5FF80))
+    with mock.patch.object(B.Build, "step6_write", stale):
+      self.refuse("7.9", self.argv())
+
+  # 13-17: revision 2.3 (calibration v4 at CAL_ADDR, spec folders, provenance) ----------------------------------------
+  def test_13_wrong_cal_version_in_consts(self):
+    C = mods()[0]
+    orig = C.CAL_VERSION
+    try:
+      C.CAL_VERSION = orig - 1                     # the builder would serialise a version the cave refuses
+      self.refuse("4.21", self.argv(), "CAL_VERSION")
+    finally:
+      C.CAL_VERSION = orig
+
+  def test_13b_wrong_cal_version_in_block(self):
+    C = mods()[0]
+    real = C.serialise_cal
+
+    def v3(cal, for_car=False):
+      b = bytearray(real(cal, for_car=for_car))
+      o = C.CAL_OFFSETS["version"][0]
+      struct.pack_into(">i", b, o, C.CAL_VERSION - 1)
+      struct.pack_into(">H", b, C.CAL_LENGTH - 2, 0)
+      struct.pack_into(">H", b, C.CAL_LENGTH - 2, (-sum(struct.unpack_from(f">{C.CAL_LENGTH // 2}H", b))) & 0xFFFF)
+      return bytes(b)                              # sum re-sealed: only the version is wrong
+    with mock.patch.object(C, "serialise_cal", v3):
+      self.refuse("5.5", self.argv(), "version")
+
+  def test_14_calibration_at_the_old_address(self):
+    C = mods()[0]
+    orig = C.CAL_ADDR
+    try:
+      C.CAL_ADDR = 0x4F000                         # the 2.1/2.2 address: the block would run past 0x50000
+      self.refuse("4.7", self.argv(), f"{0x4F000 + C.CAL_LENGTH:#x}")
+      C.CAL_ADDR = orig - 0x100                    # an address that fits (after the cave, before 0x50000) but is
+      self.refuse("4.21", self.argv(), "CAL_ADDR")  # not the cave's CAL_ADDR (0x4E800 overlaps the 2.5.2+ cave)
+    finally:
+      C.CAL_ADDR = orig
+
+  def test_15_spec_folder_not_revision_25(self):
+    for other in ("spec", "spec22", "spec23", "spec24"):
+      p = os.path.join(B.EA, other)
+      if os.path.isdir(p):
+        self.refuse("0.1", self.argv(spec=p), "spec revision")
+    mods()                                         # back to SPEC for the following tests
+
+  def test_15d_spec_copy_with_other_consts(self):
+    # a 2.5 spec folder whose consts.py differs by one comment line: the cave's recorded sha256 no longer matches
+    d = os.path.join(self.out, "spec25x")
+    shutil.copytree(SPEC, d, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    with open(os.path.join(d, "consts.py"), "a") as f:
+      f.write("# test_15d\n")
+    try:
+      self.refuse("4.20", self.argv(spec=d), "builder loaded")
+    finally:
+      mods()
+
+  def test_15b_cave_without_spec_record(self):
+    d = self.cave_variant([])
+    os.remove(os.path.join(d, "src", "gen_consts.h"))
+    self.refuse("4.20", self.argv(cave=d), "records its spec")
+
+  def test_15c_cave_from_an_older_spec(self):
+    for c in ("cave_7c9fce94", "cave_9a5e7d07"):                 # the 2.1 cave (no spec record) and the 2.3 cave
+      old = os.path.join(HERE, "out", "inputs", c)
+      if os.path.isdir(old):
+        self.refuse("4.20", self.argv(cave=old))
+
+  def test_16_for_car_refusals_25(self):
+    # task 5 and the 2.5 rules. consts.car_refusals (5.2) first:
+    msg = self.refuse("5.2", self.argv(cal="cal_first_drive", mode="--for-car"))
+    self.assertIn("seed_n", msg)                                 # unconfirmed engage wait
+    msg = self.refuse("5.2", self.argv(cal="cal_fd_v3", mode="--for-car"))
+    self.assertIn("owner confirmation pending", msg)
+    C, CS, _ = mods()
+    for name, field in (("cal_fd_r5", "kf_d"), ("cal_fd_r5", "seed_n"), ("cal_target_r5", "law_hi")):
+      def bumped(src=CS.SOURCES[name], field=field):
+        o, t = src()
+        v = C.cal_values(o)[field]
+        o = dict(o, **{field: ([v[0] + 1] + v[1:]) if isinstance(v, list) else v + 1})
+        return o, t
+      with mock.patch.dict(CS.SOURCES, {name: bumped}):
+        msg = self.refuse("5.2", self.argv(cal=name, mode="--for-car"))
+        self.assertIn(field, msg)
+
+  def test_16b_builder_confirmed_check_independent_of_car_refusals(self):
+    # 5.9 is the builder's own comparison: with consts.car_refusals switched off (as if the spec had a bug), a car
+    # build of a bumped cal_fd_r5, of cal_first_drive and of a copy of cal_fd_r5 under another name still refuses
+    C, CS, _ = mods()
+
+    def bumped(src=CS.SOURCES["cal_fd_r5"]):
+      o, t = src()
+      return dict(o, kf_d=[56] * 6), t
+    with mock.patch.object(C, "car_refusals", lambda cal: []):
+      with mock.patch.dict(CS.SOURCES, {"cal_fd_r5": bumped}):
+        msg = self.refuse("5.9", self.argv(cal="cal_fd_r5", mode="--for-car"))
+        self.assertIn("kf_d", msg)
+      msg = self.refuse("5.9", self.argv(cal="cal_first_drive", mode="--for-car"))
+      self.assertIn("not a confirmed calibration", msg)
+      with mock.patch.dict(CS.SOURCES, {"cal_fd_r5_copy": CS.SOURCES["cal_fd_r5"]}):
+        msg = self.refuse("5.9", self.argv(cal="cal_fd_r5_copy", mode="--for-car"))
+        self.assertIn("not a confirmed calibration", msg)
+
+  # 17-19: revision 2.5 (second entry, seed routine, pinned debounce limit) --------------------------------------------
+  def test_17_seed_hook_site_not_stock(self):
+    C = mods()[0]
+    p, h = self.stock_variant(lambda im: struct.pack_into(">I", im, C.SEED_HOOK_LITERAL, C.SEED_HOOK_STOCK + 4))
+    with mock.patch.object(B, "STOCK_SHA256", h):
+      self.refuse("2.11", self.argv(stock=p))
+
+  def test_17b_debounce_limit_not_stock(self):
+    C = mods()[0]
+    p, h = self.stock_variant(lambda im: struct.pack_into(">H", im, C.DEB_LIMIT_ROM, 0x007D))
+    with mock.patch.object(B, "STOCK_SHA256", h):
+      self.refuse("2.12", self.argv(stock=p), hex(C.DEB_LIMIT_ROM))
+
+  def test_17c_second_seed_target_value_planted(self):
+    C = mods()[0]
+    p, h = self.stock_variant(lambda im: struct.pack_into(">I", im, 0x5FF01, C.SEED_HOOK_STOCK))
+    with mock.patch.object(B, "STOCK_SHA256", h):
+      self.refuse("3.1b", self.argv(stock=p))
+
+  def test_17d_second_reader_of_the_seed_literal(self):
+    # plant `mov.l @(disp,PC),r1` at 0x48BB0 whose literal is 0x48C00: a second reader of the seed hook literal
+    C = mods()[0]
+    at = 0x48BB0
+    d = (C.SEED_HOOK_LITERAL - ((at & ~3) + 4)) // 4
+    p, h = self.stock_variant(lambda im: struct.pack_into(">H", im, at, 0xD100 | d))
+    with mock.patch.object(B, "STOCK_SHA256", h):
+      self.refuse("3.9b", self.argv(stock=p))
+
+  def test_17e_spec_and_builder_sites_disagree(self):
+    C = mods()[0]
+    with mock.patch.object(C, "HOOK_LITERAL", C.HOOK_LITERAL + 4):
+      self.refuse("2.0", self.argv(), "HOOK_LITERAL")
+
+  def test_17f_spec_change_list_incomplete(self):
+    C = mods()[0]
+    short = tuple(x for x in C.STOCK_BYTES_CHANGED if x[0] != C.SEED_HOOK_LITERAL)
+    with mock.patch.object(C, "STOCK_BYTES_CHANGED", short):
+      self.refuse("7.17", self.argv())
+
+  def test_18_seed_calls_wrong_stock_function(self):
+    C = mods()[0]
+    blob = open(os.path.join(CAVE, "cave.bin"), "rb").read()
+    lit = 0x4BB00 + B.S.find_all(blob, struct.pack(">I", C.SEED_HOOK_STOCK))[0]
+    d = self.cave_variant([(lit, struct.pack(">I", C.SEED_HOOK_STOCK + 4))])
+    self.refuse("4.10b", self.argv(cave=d), "CALL")
+
+  def test_18b_seed_routine_writes_main_block(self):
+    # _seed_put's base movi20 #SEED_BASE -> #STATE_BASE + 0x100: the seed walk sees writes into the main block
+    C = mods()[0]
+    blob, elf, fs, r = cave_decode()
+    lo = elf["symbols"]["_seed_put"]
+    hi = min(v for v in fs if v > lo)
+    a = next(a_ for a_, k_, v_ in r["consts"] if k_ == "movi20" and v_ == C.SEED_BASE and lo <= a_ < hi)
+    d = self.cave_variant([(a + 2, struct.pack(">H", (C.STATE_BASE + 0x100) & 0xFFFF))])
+    self.refuse("4.10b", self.argv(cave=d), hex(C.STATE_BASE + 0x100)[:-1])
+
+  def test_18c_main_cave_writes_seed_block(self):
+    # _stage_magic's `movi20 #STATE_BASE` (the base of the magic check and of the 0x200-byte zeroing loop) moved to
+    # SEED_BASE: the main entry would now zero the seed block. The main walk refuses the writes.
+    C = mods()[0]
+    blob, elf, fs, r = cave_decode()
+    lo = elf["symbols"]["_stage_magic"]
+    hi = min(v for v in fs if v > lo)
+    a = next(a_ for a_, k_, v_ in r["consts"] if k_ == "movi20" and v_ == C.STATE_BASE and lo <= a_ < hi)
+    d = self.cave_variant([(a + 2, struct.pack(">H", C.SEED_BASE & 0xFFFF))])
+    self.refuse("4.10a", self.argv(cave=d), hex(C.SEED_BASE))
+
+  def test_18d_seed_write_through_unknown_pointer(self):
+    # _seed_put's `movi20 #SEED_BASE,r1` replaced by `mov.l @r4,r1; nop`: the base now comes from memory, so the walk
+    # cannot compute the write address. The seed entry must refuse an unresolved write (fail closed), not skip it.
+    C = mods()[0]
+    blob, elf, fs, r = cave_decode()
+    lo = elf["symbols"]["_seed_put"]
+    hi = min(v for v in fs if v > lo)
+    a = next(a_ for a_, k_, v_ in r["consts"] if k_ == "movi20" and v_ == C.SEED_BASE and lo <= a_ < hi)
+    reg = (blob[a - 0x4BB00] & 0xF)
+    d = self.cave_variant([(a, struct.pack(">HH", 0x6042 | reg << 8, 0x0009))])
+    self.refuse("4.10b", self.argv(cave=d), "address not computable")
+
+  def test_12_checksum_implementation_matches_stock(self):
+    seals = B.verify_seals(self.stock)
+    self.assertTrue(all(s[3] for s in seals))
+    self.assertEqual([s[1] for s in seals[:3]], [0xE7146298, 0x36CB9B5B, 0x594A])
+
+
+class Positive(Base):
+  def test_build_and_determinism(self):
+    b1 = B.run(self.argv(cal="cal_fd_r5"), log=quiet)
+    first = {f: open(os.path.join(self.build_out, f), "rb").read() for f in os.listdir(self.build_out)}
+    self.assertTrue(all(f.startswith("TEST-ONLY-NOT-FOR-CAR_") for f in first))
+    other = os.path.join(self.out, "second")
+    cwd = os.getcwd()
+    try:
+      os.chdir("/")
+      a2 = self.argv(cal="cal_fd_r5")
+      a2[a2.index("--out") + 1] = other
+      b2 = B.run(a2, log=quiet)
+    finally:
+      os.chdir(cwd)
+    second = {f: open(os.path.join(other, f), "rb").read() for f in os.listdir(other)}
+    self.assertEqual(first, second)
+    self.assertEqual(b1.image_sha, b2.image_sha)
+    self.assertTrue(all(c[2] == "PASS" for c in b1.checks))
+    img = first[b1.stem + ".bin"]
+    self.assertEqual(B.f188_string(img).rstrip(b"\0"), b"KSD5+3210X+C+00")
+    dj = json.loads(first[b1.stem + ".diff.json"])
+    self.assertEqual(dj["unattributed"], [])
+    self.assertEqual(dj["kind"], "TEST")
+    self.assertEqual(dj["confirmed_cals"]["problems"], [])
+    self.assertEqual(sorted({r_["site"] for r_ in dj["changed_runs"]}),
+                     sorted({"software ID", "seed hook literal", "hook literal", "cave code", "cave rodata",
+                             "calibration", "checksum word sum16"}))
+
+
+if __name__ == "__main__":
+  unittest.main()
