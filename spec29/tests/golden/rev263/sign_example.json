@@ -1,0 +1,145 @@
+{
+ "meaning": "Target +5.0 deg in 0x082 sign with the wheel at 0: internal error e = +800 A (op sign), loop output D > 0 (op sign), slot = -D * 1024/G < 0 (native sign). lkas_output then gives 0xFFF85038 < 0, so 0x241 LKAS_EFFECTIVE = -0.7217 x 0xFFF85038 > 0, motor angle 0xFFF8434C falls and 0x082 / 0x086 / 0xFFF8A15E rise toward the target.",
+ "rows": [
+  {
+   "tick": 30,
+   "frame_hex": "f8000016000c809b",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -2
+  },
+  {
+   "tick": 31,
+   "frame_hex": "08000016000c80aa",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -20
+  },
+  {
+   "tick": 32,
+   "frame_hex": "18000016000c80a9",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -43
+  },
+  {
+   "tick": 33,
+   "frame_hex": "28000016000c80a8",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -66
+  },
+  {
+   "tick": 34,
+   "frame_hex": "38000016000c80a7",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -89
+  },
+  {
+   "tick": 35,
+   "frame_hex": "48000016000c80a6",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -112
+  },
+  {
+   "tick": 36,
+   "frame_hex": "58000016000c80a5",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -135
+  },
+  {
+   "tick": 37,
+   "frame_hex": "68000016000c80a4",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -158
+  },
+  {
+   "tick": 38,
+   "frame_hex": "78000016000c80a3",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -181
+  },
+  {
+   "tick": 39,
+   "frame_hex": "88000016000c80a2",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -204
+  },
+  {
+   "tick": 40,
+   "frame_hex": "98000016000c80a1",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -227
+  },
+  {
+   "tick": 41,
+   "frame_hex": "a8000016000c80a0",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -250
+  },
+  {
+   "tick": 42,
+   "frame_hex": "b8000016000c809f",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -273
+  },
+  {
+   "tick": 43,
+   "frame_hex": "c8000016000c809e",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -296
+  },
+  {
+   "tick": 44,
+   "frame_hex": "d8000016000c809d",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -319
+  },
+  {
+   "tick": 45,
+   "frame_hex": "e8000016000c809c",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -342
+  },
+  {
+   "tick": 46,
+   "frame_hex": "f8000016000c809b",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -365
+  },
+  {
+   "tick": 47,
+   "frame_hex": "08000016000c80aa",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -388
+  },
+  {
+   "tick": 48,
+   "frame_hex": "18000016000c80a9",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -411
+  },
+  {
+   "tick": 49,
+   "frame_hex": "28000016000c80a8",
+   "target_01deg_082_sign": 50,
+   "theta16_int": 0,
+   "slot_native": -434
+  }
+ ]
+}

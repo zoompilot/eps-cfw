@@ -14,3 +14,6 @@ flash_driver/*.lst
 # your own inputs, if you keep them near the repo
 *.bin
 env.sh
+# drive-log replay inputs for spec29's helping-hand scenario (private; the tests skip without them)
+spec29/tests/data/
+spec29/tests/golden/rev27/ticks_r28_helping_hand.json
