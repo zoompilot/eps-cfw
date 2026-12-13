@@ -33,6 +33,9 @@
 /* Revision 2.4 D: every write of slot_consumed also writes its one's complement to slot_cmp (spec AngleRef.set). */
 #define SET_SLOT_CONSUMED(v) do { int16_t s_c_ = (int16_t)(v); ST->slot_consumed = s_c_; \
                                   ST->slot_cmp = (uint16_t)~(uint16_t)s_c_; } while (0)
+/* Revision 2.6.4 (P2): so does every write of the slew monitor's word (spec AngleRef.set "mon_slot"). */
+#define SET_MON(v) do { int16_t m_s_ = (int16_t)(v); ST->mon_slot = m_s_; \
+                        ST->mon_cmp = (uint16_t)~(uint16_t)m_s_; } while (0)
 
 /* Revision 2.5: one row of consts.fw_range_table() (generated, gen_consts.range_table), 12 bytes. */
 struct cal_row {
@@ -65,6 +68,7 @@ struct tick_in {
   uint32_t crc_b;                              /* revision 2.4: 0xFFF84DA4 background CRC block B pointer */
   uint32_t seed_magic;                         /* revision 2.5: 0xFFF85F00, the seed routine's magic (telemetry only) */
   uint16_t seed_count, seed_count_cmp;         /* revision 2.5: its count pair (page TBAR byte 6) */
+  uint16_t stock_ovr;                          /* revision 2.7 round 4: 0xFFF85C76, stock's override-exit counter */
   /* per-tick values the spec keeps in Python attributes (self._dlim, self._stock_binds, self._lim, self._auth_binds,
    * self._dt) */
   int32_t v_raw;                               /* sat(SPEED, 0, SPEED_MAX_RAW) */
@@ -73,6 +77,7 @@ struct tick_in {
   int32_t dt;                                  /* revision 2.4: stage_ticks' dt, TCNT_1 counts since the previous call */
   uint8_t stock_binds;                         /* d_limit()[1], cleared when the authority table binds (rev 2.3) */
   uint8_t auth_binds;                          /* revision 2.3 P1: A(v) < min(d_max, stock limit) */
+  int16_t ff;                                  /* revision 2.8: stage_ff's result this tick (spec self._ffo) */
 };
 /* layout pinned for the emulator harness (emu/cavemu.py TICK_IN), which also checks it against snapshot() */
 _Static_assert(offsetof(struct tick_in, p_req) == 4 && offsetof(struct tick_in, lk_state) == 10 &&
@@ -83,10 +88,11 @@ _Static_assert(offsetof(struct tick_in, p_req) == 4 && offsetof(struct tick_in, 
                offsetof(struct tick_in, fade_gain) == 50 && offsetof(struct tick_in, crc_b) == 52 &&
                offsetof(struct tick_in, seed_magic) == 56 && offsetof(struct tick_in, seed_count) == 60 &&
                offsetof(struct tick_in, seed_count_cmp) == 62 &&
-               offsetof(struct tick_in, v_raw) == 64 && offsetof(struct tick_in, dlim) == 68 &&
-               offsetof(struct tick_in, lim) == 72 && offsetof(struct tick_in, dt) == 76 &&
-               offsetof(struct tick_in, stock_binds) == 80 && offsetof(struct tick_in, auth_binds) == 81 &&
-               sizeof(struct tick_in) == 84, "tick_in layout");
+               offsetof(struct tick_in, stock_ovr) == 64 &&
+               offsetof(struct tick_in, v_raw) == 68 && offsetof(struct tick_in, dlim) == 72 &&
+               offsetof(struct tick_in, lim) == 76 && offsetof(struct tick_in, dt) == 80 &&
+               offsetof(struct tick_in, stock_binds) == 84 && offsetof(struct tick_in, auth_binds) == 85 && offsetof(struct tick_in, ff) == 86 &&
+               sizeof(struct tick_in) == 88, "tick_in layout");
 
 /* ---- revision 2.5: the seed routine's inputs (spec engage_seed.SEED_SNAPSHOT, read once at entry) ------------------- */
 struct seed_in {
@@ -109,11 +115,11 @@ int32_t mul_shr0(int32_t a, int32_t b);
 int32_t mul_shr8(int32_t a, int32_t b);
 int32_t mul_shr14(int32_t a, int32_t b);
 int32_t mul_shr16(int32_t a, int32_t b);
-int32_t sat(int32_t x, int32_t lo, int32_t hi);
+static inline int32_t sat(int32_t x, int32_t lo, int32_t hi) { return x < lo ? lo : (x > hi ? hi : x); }
 int32_t ssat(int32_t x, int32_t m);
 int32_t iabs(int32_t x, int32_t m);
-int32_t imin(int32_t a, int32_t b);
-int32_t imax(int32_t a, int32_t b);
+static inline int32_t imin(int32_t a, int32_t b) { return a < b ? a : b; }
+static inline int32_t imax(int32_t a, int32_t b) { return a > b ? a : b; }
 int32_t recip24(int32_t g);
 uint32_t udiv24(uint32_t n, uint32_t d);
 int32_t rate_limit(int32_t s_req, int32_t s_prev, int32_t rl);
@@ -140,10 +146,10 @@ void disarm(void);
 void gap_reset(void);
 void tx_restart(void);
 void stage_magic(void);
+int32_t tk_count(void);
 int32_t cal_ok(void);
 int32_t ranges_ok(void);
 int32_t cross_ok(void);
-int32_t word_ok(int32_t k, int32_t i);
 int32_t row_ok(int32_t k);
 uint32_t halfword_sum(int32_t ix, int32_t n);
 void stage_scrub(int32_t v_raw, int32_t live);
@@ -151,7 +157,7 @@ int32_t segment(int32_t v_raw);
 void scrub_sum(void);
 int32_t stage_ticks(struct tick_in *in);
 int32_t state_ok(void);
-void state_fault(void);
+void state_fault(int32_t m);
 int32_t stale_due(const struct tick_in *in);
 void fade_entry(int32_t gain_in);
 int32_t frame_is_good(const struct tick_in *in);
@@ -164,15 +170,15 @@ int32_t stage_feedback(const struct tick_in *in, int32_t *theta_a);
 int32_t mm_tol(const struct tick_in *in);
 int32_t g_ok(const struct tick_in *in);
 int32_t stage_gate(const struct tick_in *in, int32_t inhibit);
-void reset_loop(int32_t theta_ok, int32_t theta_a);
-void gate_to_zero(int32_t theta_ok, int32_t theta_a, int32_t reason);
+void reset_loop(int32_t theta_ok, int32_t theta_a, int32_t m);
+void gate_to_zero(int32_t theta_ok, int32_t theta_a, int32_t reason, int32_t m);
 int32_t release(void);
-void write_slot(int32_t s);
+void write_slot(int32_t s, int32_t g);
+int32_t slew_ok(int32_t s, int32_t g);
 int32_t interp(uint32_t tab, int32_t v_raw);
 int32_t interp_floor(uint32_t tab, int32_t v_raw);
 int32_t auth_cap(int32_t v_raw);
 int32_t ff_cap(int32_t v_raw, int32_t *cap);
-void auth_limit(struct tick_in *in);
 void steer(struct tick_in *in, int32_t theta_a);
 int32_t stage_clamp(struct tick_in *in);
 void set_flag(int32_t bit);
@@ -180,11 +186,10 @@ void d_limit(struct tick_in *in);
 void stage_shaper(const struct tick_in *in, int32_t c_a);
 int32_t taper(int32_t theta_a);
 int32_t taper_freezes(int32_t taper_k, int32_t d_sat, int32_t theta_a);
-int32_t stage_loop(const struct tick_in *in, int32_t theta_a, int32_t *taper_k);
+int32_t stage_loop(struct tick_in *in, int32_t theta_a, int32_t c_a, int32_t *taper_k);
 int32_t stage_ff(int32_t v_raw);
 void stage_authority(const struct tick_in *in);
-int32_t law_gt(int32_t t);
-int32_t stage_law(const struct tick_in *in, int32_t theta_a);
+int32_t stage_law(const struct tick_in *in);
 int32_t stage_output(const struct tick_in *in, int32_t d, int32_t gain, int32_t taper_k, int32_t theta_a);
 void stage_telemetry(const struct tick_in *in, int32_t force);
 int32_t next_ctr(int32_t which);

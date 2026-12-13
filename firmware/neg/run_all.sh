@@ -18,11 +18,11 @@
 # A control no level catches is reported as NOT CAUGHT, never dropped. Results: results25/neg/<name>_*.{json,log},
 # one summary line per control on stdout.
 set -uo pipefail
-export EPS_SPEC_DIR=${EPS_SPEC_DIR:?set EPS_SPEC_DIR (eps_angle/spec25)}
+export EPS_SPEC_DIR=${EPS_SPEC_DIR:?set EPS_SPEC_DIR (spec29)}
 echo "spec $EPS_SPEC_DIR consts.py sha256 $(shasum -a 256 "$EPS_SPEC_DIR/consts.py" | cut -d' ' -f1)"
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 cd "$HERE/emu"
-R=../results25/neg
+R=${NEG_R:-../results25/neg}   # revision 2.6.4: NEG_R=../results264/neg for the 2.6.4 controls
 mkdir -p $R
 R25=${R25:-4}
 NSU=${NSU:-2000}

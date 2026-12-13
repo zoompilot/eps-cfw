@@ -25,8 +25,10 @@ that entry's own lists:
   seed  reads: engage_seed.SEED_SNAPSHOT (stock words, the main block's magic and permit pair), its own block, flash;
         writes: its own block (SEED_BASE, 0x40) and 0xFFF85C6E only (consts.ALLOWED_SEED_STOCK_WRITES);
         calls: 0x4B734 (the stock callee) only
-  main  reads: struct tick_in (including the seed block's magic and count pair, telemetry), its state block, flash;
-        writes: its state block, slot, fade pair, TX buffers; never the seed block, never 0xFFF85C6E;
+  main  reads: struct tick_in (including the seed block's magic and count pair, telemetry), its state block, flash,
+        and (revision 2.5.4) can_transmit's pending halfword for handle 2, 0xFFF8A966, after a refused 0x6B2;
+        writes: its state block, slot, fade pair, TX buffers; never the seed block, never 0xFFF85C6E, never the
+        pending halfword (can_transmit's own);
         calls/jumps: can_transmit, lkas_output
 A value in flash range (0x30000-0x4FFFF) that is only loaded, never dereferenced as an address by the tracked
 register, is listed as a constant (for example 0x40000 = 2 x TGT_ACC_BOUND in state_ok's unsigned range compare). RAM
@@ -47,6 +49,7 @@ SEEDB = range(C.SEED_BASE, C.SEED_BASE + C.SEED_SIZE)
 SEED_READS = {a for a, k in ES.SEED_SNAPSHOT for a in range(a, a + E.A.SIZE[k])}
 SEED_WRITES = {a + i for a, n in C.ALLOWED_SEED_STOCK_WRITES.items() for i in range(n)}
 MAIN_WRITES = ({a + i for a, n in C.ALLOWED_STOCK_WRITES.items() for i in range(n)} | set(range(0xFFF8AB20, 0xFFF8AB30)))
+TX_PEND_RO = set(range(C.TX_PEND[C.TX_HANDLE_FAST], C.TX_PEND[C.TX_HANDLE_FAST] + 2))   # revision 2.5.4: main reads only
 
 
 def entry_of(fn):
@@ -72,7 +75,7 @@ def entry_check(addr, uses):
       elif kind in ("CALL", "JUMP") and addr not in (C.SEED_HOOK_STOCK,) and not 0x4BB00 <= addr < C.CAL_ADDR:
         bad.append(f"seed entry calls {addr:#x} ({u})")
     else:
-      if kind == "W" and (addr in SEEDB or addr in SEED_WRITES):
+      if kind == "W" and (addr in SEEDB or addr in SEED_WRITES or addr in TX_PEND_RO):
         bad.append(f"main entry writes {addr:#x} ({u})")
       if kind in ("CALL", "JUMP") and addr == C.SEED_HOOK_STOCK:
         bad.append(f"main entry calls {addr:#x} ({u})")
@@ -121,6 +124,8 @@ def classify(addr, n=1):
     return "fade pair (written, fade state 1 while steering)"
   if 0xFFF8AB20 <= addr < 0xFFF8AB30:
     return "TX buffer handle 1/2 (written before can_transmit)"
+  if addr in TX_PEND_RO:
+    return "can_transmit pending halfword, handle 2 (main reads it after a refusal; rev 2.5.4)"
   if addr == 0x38AA4:
     return "can_transmit (called)"
   if addr == C.LKAS_OUTPUT:

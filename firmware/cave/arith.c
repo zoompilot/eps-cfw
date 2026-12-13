@@ -22,24 +22,20 @@ NOINLINE int32_t rtz(int32_t x, int32_t n) {
 
 /* mul_shr(a, b, n): 64-bit product (dmuls.l), rtz shift by n, saturated to +-S32_MAX (symmetric). One function per
  * shift count so every 64-bit shift is by a constant (a variable 64-bit shift would need libgcc). */
-#define MUL_SHR_BODY(N)                                                       \
-  int64_t p = (int64_t)a * (int64_t)b;                                        \
-  uint64_t m = (p < 0) ? ((uint64_t)0 - (uint64_t)p) : (uint64_t)p;           \
-  m >>= (N);                                                                  \
-  if (m > (uint64_t)0x7FFFFFFF) m = (uint64_t)0x7FFFFFFF;                     \
-  return (p < 0) ? -(int32_t)(uint32_t)m : (int32_t)(uint32_t)m;
-
-NOINLINE int32_t mul_shr0(int32_t a, int32_t b) { MUL_SHR_BODY(0) }
-NOINLINE int32_t mul_shr8(int32_t a, int32_t b) { MUL_SHR_BODY(8) }
-NOINLINE int32_t mul_shr14(int32_t a, int32_t b) { MUL_SHR_BODY(14) }
-NOINLINE int32_t mul_shr16(int32_t a, int32_t b) { MUL_SHR_BODY(16) }
+static NOINLINE int32_t mul_shr_n(int32_t a, int32_t b, int32_t n) {
+  int64_t p = (int64_t)a * (int64_t)b;
+  uint64_t m = (p < 0) ? ((uint64_t)0 - (uint64_t)p) : (uint64_t)p;
+  uint32_t hi = (uint32_t)(m >> 32), lo = (uint32_t)m;
+  if (n) { lo = (lo >> n) | (hi << (32 - n)); hi >>= n; }
+  if (hi || lo > 0x7FFFFFFFu) lo = 0x7FFFFFFFu;
+  return (p < 0) ? -(int32_t)lo : (int32_t)lo;
+}
+NOINLINE int32_t mul_shr0(int32_t a, int32_t b) { return mul_shr_n(a, b, 0); }
+NOINLINE int32_t mul_shr8(int32_t a, int32_t b) { return mul_shr_n(a, b, 8); }
+NOINLINE int32_t mul_shr14(int32_t a, int32_t b) { return mul_shr_n(a, b, 14); }
+NOINLINE int32_t mul_shr16(int32_t a, int32_t b) { return mul_shr_n(a, b, 16); }
 
 /* sat(x, lo, hi): lo if x < lo else hi if x > hi else x (spec order: the lower bound is tested first). */
-NOINLINE int32_t sat(int32_t x, int32_t lo, int32_t hi) {
-  if (x < lo) return lo;
-  if (x > hi) return hi;
-  return x;
-}
 
 /* ssat(x, m): symmetric saturation to +-m. */
 NOINLINE int32_t ssat(int32_t x, int32_t m) { return sat(x, -m, m); }
@@ -50,28 +46,16 @@ NOINLINE int32_t iabs(int32_t x, int32_t m) {
   return (u > (uint32_t)m) ? m : (int32_t)u;
 }
 
-NOINLINE int32_t imin(int32_t a, int32_t b) { return (b < a) ? b : a; }
-NOINLINE int32_t imax(int32_t a, int32_t b) { return (b > a) ? b : a; }
 
 /* recip24(g): floor(2^24 / g) by the spec's 25-step restoring shift-subtract (g in 1..32767). No divide unit. */
-NOINLINE int32_t recip24(int32_t g) {
-  uint32_t num = 1u << GINV_SHIFT, q = 0, rem = 0;
-  for (int32_t bit = GINV_SHIFT; bit >= 0; bit--) {
-    rem = (rem << 1) | ((num >> bit) & 1u);
-    q <<= 1;
-    if (rem >= (uint32_t)g) {
-      rem -= (uint32_t)g;
-      q |= 1u;
-    }
-  }
-  return (int32_t)q;
-}
+NOINLINE int32_t recip24(int32_t g) { return (int32_t)udiv24(1u << GINV_SHIFT, (uint32_t)g); }
 
 /* Revision 2.5.2: udiv24(n, d) = floor(n / d) for 0 <= n < 2^24 and 1 <= d <= 2^24, by the same restoring
- * shift-subtract (24 steps; rem < 2 d <= 2^25). Init only (cross_ok, the release rule's two ceilings). */
+ * shift-subtract (24 steps; rem < 2 d <= 2^25). cross_ok, the release rule's two ceilings, and (2.8 round 4) the
+ * self-check's hand-drain allowance every steering tick. */
 NOINLINE uint32_t udiv24(uint32_t n, uint32_t d) {
   uint32_t q = 0, rem = 0;
-  for (int32_t bit = 23; bit >= 0; bit--) {
+  for (int32_t bit = 24; bit >= 0; bit--) {
     rem = (rem << 1) | ((n >> bit) & 1u);
     q <<= 1;
     if (rem >= d) {
@@ -83,9 +67,6 @@ NOINLINE uint32_t udiv24(uint32_t n, uint32_t d) {
 }
 
 /* rate_limit(s_req, s_prev, rl): sat(s_req, s_prev - rl, s_prev + rl). The only rate limit in the system. */
-NOINLINE int32_t rate_limit(int32_t s_req, int32_t s_prev, int32_t rl) {
-  return sat(s_req, s_prev - rl, s_prev + rl);
-}
 
 /* tx_checksum(addr, b[0..6]): ~(sum(b) + (addr >> 8) + (addr & 0xFF)) & 0xFF. */
 NOINLINE uint32_t tx_checksum(uint32_t addr, const volatile uint8_t *b) {

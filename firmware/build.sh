@@ -31,7 +31,7 @@ S=$OUT/src
 # WP1 flags, plus -fwrapv (signed overflow wraps instead of being undefined; the spec proves none happens) and
 # -fno-strict-aliasing (every RAM access goes through casts of fixed addresses).
 CFLAGS="-m2a-nofpu -mb -Os -std=c11 -ffreestanding -fno-builtin -fno-common -fno-pic -fno-asynchronous-unwind-tables
-        -fno-ident -fwrapv -fno-strict-aliasing -Wall -Wextra -Werror"
+        -fno-ident -fwrapv -fno-strict-aliasing -fno-jump-tables -Wall -Wextra -Werror"
 ASFLAGS="-m2a-nofpu -mb"
 OBJS=""
 for s in tramp.S tramp_seed.S arith.c cave.c seed.c; do

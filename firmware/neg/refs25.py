@@ -154,6 +154,7 @@ def main_ref(name):
   if name is None:
     return A.AngleRef
   gen = {c.__name__: c for c in getattr(NC, "NO_CROSS", []) + getattr(NC, "OLD_BOUNDS", [])}   # 2.5.2/2.5.3 generated
+  gen.update({c.__name__: c for c in getattr(NC, "VARIANTS", []) if c.__name__ not in gen})   # 2.6.2: _wop / _ffcap_kv
   return getattr(NC, name, None) or gen.get(name) or globals()[name]
 
 

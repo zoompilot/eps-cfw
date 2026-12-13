@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FW = os.path.dirname(HERE)
 # EPS_SPEC_DIR if set (revision 2.3: eps_angle/spec23), else the sibling "spec". Every harness imports the spec
 # through this module, so this is the one switch for proofs 1-3; SPEC_ID goes into every result header.
-SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(os.path.dirname(FW), "spec25"))
+SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(os.path.dirname(FW), "spec29"))
 sys.path.insert(0, SPEC)
 sys.path.insert(0, os.path.join(SPEC, "tests"))
 import angle_ref_mazda as A  # noqa: E402
@@ -68,10 +68,12 @@ TICK_IN = {
   "seed_magic": (56, "u32", C.SEED_BASE + C.SEED_FIELDS["magic"][0]),                        # revision 2.5
   "seed_count": (60, "u16", C.SEED_BASE + C.SEED_FIELDS["count"][0]),
   "seed_count_cmp": (62, "u16", C.SEED_BASE + C.SEED_FIELDS["count"][0] + 2),
-  "v_raw": (64, "s32", None), "dlim": (68, "s32", None), "lim": (72, "s32", None), "dt": (76, "s32", None),
-  "stock_binds": (80, "u8", None), "auth_binds": (81, "u8", None),
+  "stock_ovr": (64, "u16", C.STOCK_OVR_CNT),                                                 # revision 2.7 round 4
+  "v_raw": (68, "s32", None), "dlim": (72, "s32", None), "lim": (76, "s32", None), "dt": (80, "s32", None),
+  "stock_binds": (84, "u8", None), "auth_binds": (85, "u8", None),
+  "ff": (86, "s16", None),                                                                    # revision 2.8
 }
-TICK_IN_SIZE = 84
+TICK_IN_SIZE = 88
 # revision 2.5: struct seed_in (cave.h), the seed routine's engage_seed.SEED_SNAPSHOT
 import engage_seed as ES  # noqa: E402
 SEED_IN = {

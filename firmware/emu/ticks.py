@@ -53,7 +53,7 @@ import gen25  # noqa: E402
 sys.path.insert(0, os.path.join(E.FW, "neg"))
 import refs25  # noqa: E402  (revision 2.5 negative controls: reference classes the spec has none for)
 
-GOLD = os.path.join(E.SPEC, "tests", "golden")
+GOLD = os.path.join(E.SPEC, "tests", "golden", "rev27")   # 2.7 TRIAL: the 2.7 goldens (spec27/tests/conftest.py)
 STATE = range(C.STATE_BASE, C.STATE_BASE + C.STATE_SIZE)
 SEEDB = range(C.SEED_BASE, C.SEED_BASE + C.SEED_SIZE)        # revision 2.5: the seed routine's own block
 OWN = set(STATE) | set(SEEDB)                                 # the emulator keeps both blocks itself, tick to tick
@@ -231,7 +231,9 @@ class Pair:
     want_tx = []
     if o["tx_pending"] & 1:
       want_tx.append((2, o["tx_fast"], 2 not in o["tx_refused"]))
-    if o["tx_pending"] & 2:
+    # revision 2.5.4: the 0x6B3 is expected only if the spec's tx_send handed it over (sent or refused); after a 0x6B2
+    # hand-back it is not
+    if o["tx_pending"] & 2 and (1 in o["tx_sent"] or 1 in o["tx_refused"]):
       want_tx.append((1, o["tx_slow"], 1 not in o["tx_refused"]))
     got_tx = [(h, b, ok) for h, b, ok, _ in emu.tx_calls]
     if got_tx != want_tx:
@@ -423,6 +425,9 @@ def run_random(cave_bin, syms, ref_cls, n_seq, n_ticks, stop_first):
       for inp in seq:
         if rr.random() < REFUSE_P:
           inp["tx_refuse"] = rr.choice([[C.TX_HANDLE_FAST], [C.TX_HANDLE_SLOW], [C.TX_HANDLE_FAST, C.TX_HANDLE_SLOW]])
+          # revision 2.5.4: the 0x6B2 pending halfword as can_transmit leaves it: our own previous frame still in the
+          # mailbox (hand-back), freed (-1), or a value no accept stores
+          inp["tx_pend_fast"] = rr.choice([C.TX_HANDLE_FAST, C.TX_HANDLE_FAST, 0xFFFF, 0x7E7E])
       p = Pair(cave_bin, syms, CALS[cal], None, ref_cls)
       for i, inp in enumerate(seq):
         _, _, errs = p.tick(inp)
@@ -432,6 +437,67 @@ def run_random(cave_bin, syms, ref_cls, n_seq, n_ticks, stop_first):
             tot["first"] = f"seed {seed:#x} tick {i}: {errs[:3]}"
           if stop_first:
             break
+      tot["ticks"] += p.stats["ticks"]
+      tot["called"] += p.stats["called"]
+      tot["max_cycles"] = max(tot["max_cycles"], p.stats["max_cycles"])
+      tot["stack_bytes"] = max(tot["stack_bytes"], SP_TOP - p.stats["min_sp"])
+      if stop_first and tot["spec_mismatch_ticks"]:
+        break
+    out[cal] = tot
+  return out
+
+
+def run_random26(cave_bin, syms, ref_cls, n_seq, n_ticks, stop_first):
+  """Revision 2.6.0 (from control/r8_trial): r8_props.r8_sequence (steering-heavy: saturation both ways with both error signs,
+  authority ramps, law dips and latches, i_max above the stock limit, large errors, resets mid-motion, corrupted stock
+  limit words) on the six R8 property calibrations (filter set and clear, fast integrators, r5, FB0) and, when the spec
+  has it, the target calibration cal_target_r8f ("r8f"), and for 2.6.1 r8g, r8k, r8kx and the kv corner calibrations
+  of tests/kv_props.py (kvmax, kvknots, kvround, kvsat0), with random
+  transmit refusals as run_random. Counts the new-line coverage per calibration (r8_cover.Cover on the spec side)."""
+  import r8_props as RP
+  import r8_cover as RC
+  out = {}
+  cals = dict(RP.R8_CALS)
+  import cal_sources as CS
+  if "cal_target_r8f" in CS.SOURCES:   # revision 2.6.0: the target calibration R8f too (the six others as the trial)
+    cals["r8f"] = "cal_target_r8f"
+  if "cal_target_r8k" in CS.SOURCES:   # revision 2.6.1: r8g (kv 0), the kv proposals, and kv at its bounds / corners
+    import kv_props as KP
+    cals["r8g"] = "cal_target_r8g"
+    cals.update({k: v for k, v in KP.KV_CALS.items() if k != "kvnocap"})
+  if "cal_target_r8n" in CS.SOURCES:   # revision 2.6.3: the two proposals, and calibrations where the clamp binds
+    cals["r8m"] = "cal_target_r8m"
+    cals["r8n"] = "cal_target_r8n"
+    cals["ffseg"] = S.FF_CLAMP_SEG_CAL
+    cals["ffclear"] = S.FF_CLAMP_CLEAR_CAL
+  if "cal_target_r8p" in CS.SOURCES:   # revision 2.6.4: the highway tuning package
+    cals["r8p"] = "cal_target_r8p"
+  if os.environ.get("TICKS26_ONLY"):   # a comma list of the names above (a supplement run on new calibrations)
+    cals = {k: v for k, v in cals.items() if k in os.environ["TICKS26_ONLY"].split(",")}
+  for cal in sorted(cals):
+    blob = S.cal_blob(cals[cal])
+    tot = {"ticks": 0, "called": 0, "spec_mismatch_ticks": 0, "first": None, "max_cycles": 0, "stack_bytes": 0,
+           "exercised": {}}
+    for k in range(n_seq):
+      seed = 0x2626 + 1009 * k + 131 * sum(map(ord, cal))
+      seq = RP.r8_sequence(random.Random(seed), n_ticks)
+      rr = random.Random(seed ^ 0xBEEF)
+      for inp in seq:
+        if rr.random() < REFUSE_P:
+          inp["tx_refuse"] = rr.choice([[C.TX_HANDLE_FAST], [C.TX_HANDLE_SLOW], [C.TX_HANDLE_FAST, C.TX_HANDLE_SLOW]])
+          inp["tx_pend_fast"] = rr.choice([C.TX_HANDLE_FAST, C.TX_HANDLE_FAST, 0xFFFF, 0x7E7E])
+      cls = type("Cov" + ref_cls.__name__, (RC.Cover, ref_cls), {}) if ref_cls is A.AngleRef else ref_cls
+      p = Pair(cave_bin, syms, blob, None, cls)
+      for i, inp in enumerate(seq):
+        _, _, errs = p.tick(inp)
+        if errs:
+          tot["spec_mismatch_ticks"] += 1
+          if tot["first"] is None:
+            tot["first"] = f"seed {seed:#x} tick {i}: {errs[:3]}"
+          if stop_first:
+            break
+      for kk, vv in getattr(p.ref, "n", {}).items():
+        tot["exercised"][kk] = tot["exercised"].get(kk, 0) + vv
       tot["ticks"] += p.stats["ticks"]
       tot["called"] += p.stats["called"]
       tot["max_cycles"] = max(tot["max_cycles"], p.stats["max_cycles"])
@@ -593,6 +659,10 @@ def main():
   ap.add_argument("--rand25", type=int, default=24, help="revision 2.5 random25 closed-loop sequences (gen25.py)")
   ap.add_argument("--len25", type=int, default=6000, help="revision 2.5: max ticks per random25 sequence")
   ap.add_argument("--only25", action="store_true", help="goldens and random25 only")
+  ap.add_argument("--rand26", type=int, default=4 if C.BUILD_ID >= 0x0C else 0,
+                  help="revision 2.6.0: random26 sequences per R8 calibration (r8_props; default 4 from BUILD 0x0C, else 0)")
+  ap.add_argument("--len26", type=int, default=3000)
+  ap.add_argument("--only26", action="store_true", help="revision 2.6.0: goldens, seed goldens and random26 only")
   x = ap.parse_args()
   seed_cls, seed_ctx = refs25.seed_ref(x.seed_ref)
   with seed_ctx:
@@ -607,10 +677,12 @@ def _main(x, seed_cls):
          "golden": run_golden(cave_bin, syms, ref_cls, x.stop_first)}
   res["seed_golden"] = run_seed_golden(cave_bin, syms, ref_cls, x.stop_first, seed_cls)
   fams = [f for f in x.fam24.split(",") if f]
-  if not x.golden_only:
+  if not x.golden_only and x.rand26:
+    res["random26"] = run_random26(cave_bin, syms, ref_cls, x.rand26, x.len26, x.stop_first)
+  if not x.golden_only and not x.only26:
     if x.rand25:
       res["random25"] = run_random25(cave_bin, syms, ref_cls, seed_cls, x.rand25, x.len25, x.stop_first)
-  if not x.golden_only and not x.only25:
+  if not x.golden_only and not x.only25 and not x.only26:
     if not x.only24:
       res["random"] = run_random(cave_bin, syms, ref_cls, x.rand, x.len, x.stop_first)
       if x.rand22:
@@ -684,6 +756,15 @@ def _main(x, seed_cls):
           f"max {v['max_cycles']:5d} cyc stack {v['stack_bytes']} {v['exercised']}"
           + (f"  first {v['first'][:160]}" if v["first"] else "")
           + (f"  SPEC RAISED {v['spec_raised'][:2]}" if v["spec_raised"] else ""))
+  r6t = r6s = 0
+  for k, v in res.get("random26", {}).items():
+    r6t += v["ticks"]
+    r6s += v["spec_mismatch_ticks"]
+    print(f"rand26 {k:10s} ticks {v['ticks']:5d} called {v['called']:5d} mismatch {v['spec_mismatch_ticks']:4d} "
+          f"max {v['max_cycles']:5d} cyc stack {v['stack_bytes']} {v['exercised']}"
+          + (f"  first {v['first'][:160]}" if v["first"] else ""))
+  if "random26" in res:
+    print(f"rand26 total ticks {r6t} mismatch {r6s}")
   if agg:
     print(f"rand24 exercised (sum) {agg}")
     res["random24_exercised"] = agg
@@ -723,14 +804,17 @@ def _main(x, seed_cls):
                   "random23_mismatch": r3s, "random24_ticks": r4t, "random24_mismatch": r4s,
                   "random24_spec_raised": r4raised, "random25_ticks": r5t, "random25_mismatch": r5s,
                   "random25_spec_raised": r5raised}
+  if "random26" in res:   # revision 2.6.0 only (a 2.5.x run keeps its record and summary line)
+    res["total"].update(random26_ticks=r6t, random26_mismatch=r6s)
   print(f"TOTAL golden {gt} ticks: {gs} spec-mismatch, {gg} golden-mismatch; seed golden {sgt} ticks: {sgs} "
         f"spec-mismatch, {sgg} golden-mismatch; random {rt} ticks: {rs} mismatch; "
         f"random22 {r2t} ticks: {r2s} mismatch; random23 {r3t} ticks: {r3s} mismatch; random24 {r4t} ticks: {r4s} "
-        f"mismatch, {r4raised} spec exceptions; random25 {r5t} ticks: {r5s} mismatch, {r5raised} spec exceptions")
+        f"mismatch, {r4raised} spec exceptions; random25 {r5t} ticks: {r5s} mismatch, {r5raised} spec exceptions"
+        + (f"; random26 {r6t} ticks: {r6s} mismatch" if "random26" in res else ""))
   if x.json:
     res["spec_id"] = E.SPEC_ID
     json.dump(res, open(x.json, "w"), indent=1)
-  sys.exit(1 if (gs or gg or sgs or sgg or rs or r2s or r3s or r4s or r5s) else 0)
+  sys.exit(1 if (gs or gg or sgs or sgg or rs or r2s or r3s or r4s or r5s or r6s) else 0)
 
 
 if __name__ == "__main__":

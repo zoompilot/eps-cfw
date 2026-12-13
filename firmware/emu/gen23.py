@@ -72,6 +72,10 @@ def random_cal23(rng, kind):
     axis, rl_d = C.cal_values(base)["spd_axis"], C.cal_values(base)["rl_d"]
     auth, reshaped = reshape_cap_slope(axis, list(auth), rl_d)
     ff = [min(f, a) for f, a in zip(ff, auth)]
+  if getattr(C, "REV27_LAYOUT", False):
+    # 2.8 round 4 (cross rule auth_at_limit): the cave refuses auth_d below min(d_max, STOCK_TABLE_MAX); the kinds are
+    # raised to that floor, so the A(v) path runs between the floor and d_max
+    auth = [max(a, lo) for a in auth]
   ov = dict(base, auth_d=auth, ffcap_d=ff, flags=flags)
   cal = C.cal_values(ov)
   C.validate_cal(cal)
@@ -238,7 +242,7 @@ class Stats23:
                                                                  min(self.prev_v, v) <= k < max(self.prev_v, v)
                                                                  for k in KNOTS) and self.prev_v != v:
         c["knot_cross_saturated"] += 1
-      if ref.cal.s32("flags") & C.FLAG_FF_CAP:
+      if ref.flags() & C.FLAG_FF_CAP:
         c["ff_flag_ticks"] += 1
         raw = getattr(ref, "_ff_raw", None)
         if raw is not None and getattr(ref, "_ff", None) is not None and raw != ref._ff:

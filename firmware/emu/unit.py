@@ -76,6 +76,11 @@ def run_helpers(emu, rng, n):
   ed = edge32()
 
   def chk(name, cargs, want, stack=()):
+    if "_" + name not in emu.syms:
+      # 2.8 round 3 (A2, rate_limit inlined): no out-of-line copy to call; the inlined code is covered tick by tick
+      # (ticks.py golden and random) instead
+      res.setdefault(name + " (inlined, no symbol: covered by ticks.py)", [0, 0, []])
+      return
     got = emu.call(name, *cargs, stack_args=stack)
     ok = got == E.s32(want)
     r = res.setdefault(name, [0, 0, []])
@@ -144,15 +149,20 @@ def run_helpers(emu, rng, n):
 # ----------------------------------------------------------------------------------------------- stage functions ---
 STAGES = ["stage_magic", "frame_is_good", "target_a", "latch_fault", "stage_intake", "jump_allow", "accept", "stage_feedback", "mm_tol",
           "g_ok", "stage_gate", "reset_loop", "gate_to_zero", "release", "write_slot", "interp", "interp_floor", "auth_cap", "ff_cap", "steer", "stage_clamp",
-          "set_flag", "d_limit", "stage_shaper", "taper", "taper_freezes", "stage_loop", "stage_ff", "stage_authority", "law_gt",
+          "set_flag", "d_limit", "stage_shaper", "taper", "taper_freezes", "stage_loop", "stage_ff", "stage_authority", "stage_blend",
           "stage_law", "stage_output", "stage_telemetry", "next_ctr", "armed_bit", "frame_fast", "frame_slow",
           "path_next_tick", "stock_inhibit", "disarm", "gap_reset", "tx_restart", "fw_tick",
           # revision 2.4
           "stage_scrub", "stage_ticks", "state_ok", "state_fault", "stale_due", "fade_entry",
           # revision 2.5
-          "write_permit", "segment", "_scrub_sum"]
-PRIV = ("_dlim", "_stock_binds", "_lim", "_auth_binds", "_dt", "_fault_seen")
+          "write_permit", "segment", "_scrub_sum",
+          # revision 2.6.4 (the spec's slew_trip is inlined in write_slot; mon_follow_stock is the SET_MON in fw_tick_body)
+          "slew_ok"]
+if getattr(C, "REV27_LAW", False):   # 2.8 round 3: the engage blend is gone (cave and spec), no stage_blend to test
+  STAGES.remove("stage_blend")
+PRIV = ("_dlim", "_stock_binds", "_lim", "_auth_binds", "_dt", "_fault_seen", "_c")   # 2.9: _c, the clamped target
 C_NAME = {"_scrub_sum": "scrub_sum"}        # spec method -> C function where the names differ
+WOP_ARG = "wop_h0" in C.STATE_FIELDS        # revision 2.6.2: reset_loop / gate_to_zero / state_fault take the motor word
 
 
 class Recorder:
@@ -291,11 +301,17 @@ def replay_record(emu, name, item):
   want_post = dict(post)
   cmp_ret = None
   cargs, stack = (), ()
+  # revision 2.6.2: reset_loop, gate_to_zero and state_fault take the call's MOTOR_W read (the spec's wop_reset reads
+  # it from the snapshot inside fw_tick, from Mem outside it)
+  wop_m = (priv["_snap"][(C.MOTOR_W, "s16")] if priv.get("_snap") is not None
+           else int.from_bytes(bytes(pre.get(C.MOTOR_W + i, 0) for i in range(2)), "big", signed=True))
+  wop_arg = (wop_m,) if WOP_ARG else ()
   if name in ("stage_magic", "release", "disarm", "gap_reset", "tx_restart", "armed_bit", "state_ok",
               "state_fault", "_scrub_sum"):
     cargs = ()
     if name == "state_fault":
       assert args[0] is None                 # the spec calls state_fault(None) only
+      cargs = wop_arg
   elif name in ("stage_ticks", "stale_due"):
     cargs = (E.CTX,)
   elif name in ("fade_entry", "segment"):
@@ -309,8 +325,10 @@ def replay_record(emu, name, item):
   elif name in ("frame_is_good", "mm_tol", "g_ok", "stage_authority", "path_next_tick", "stock_inhibit",
                 "fw_tick"):
     cargs = (E.CTX,)
-  elif name in ("target_a", "latch_fault", "accept", "write_slot", "set_flag", "taper", "law_gt", "taper_freezes",
-                "jump_allow"):
+  elif name == "write_slot":                 # revision 2.6.4: (s, g); the gate paths call write_slot(s), g 0
+    cargs = (args[0], args[1] if len(args) > 1 else 0)
+  elif name in ("target_a", "latch_fault", "accept", "set_flag", "taper", "taper_freezes",
+                "jump_allow", "slew_ok"):
     cargs = tuple(args)
   elif name == "stage_intake":
     emu.ctx_set(v_raw=args[0])
@@ -320,11 +338,14 @@ def replay_record(emu, name, item):
   elif name == "stage_gate":
     cargs = (E.CTX, 1 if args[0] else 0)
   elif name == "reset_loop":
-    cargs = opt_theta(args[0])
+    cargs = opt_theta(args[0]) + wop_arg
   elif name == "gate_to_zero":
-    cargs = opt_theta(args[0]) + (args[1],)
+    cargs = opt_theta(args[0]) + (args[1],) + wop_arg
   elif name in ("interp", "interp_floor"):
-    cargs = (C.CAL_OFFSETS[args[0]][0], args[1])
+    if args[0] in C.CAL_OFFSETS:
+      cargs = (C.CAL_OFFSETS[args[0]][0], args[1])
+    else:   # 2.8: the self-check tables are code constants (cave.c TC_TAB: the table's address less CAL_ADDR)
+      cargs = ((emu.syms["_" + args[0].upper()[:-2] + "_T"] - C.CAL_ADDR) & 0xFFFFFFFF, args[1])
   elif name == "auth_cap":
     cargs = (args[0],)
   elif name == "ff_cap":
@@ -339,12 +360,15 @@ def replay_record(emu, name, item):
     cargs = (E.CTX,)
   elif name == "stage_shaper":
     cargs = (E.CTX, args[0])
-  elif name == "stage_loop":
+  elif name == "stage_loop":                 # revision 2.9: C stage_loop(in, theta_a, c_a, &taper_k); c_a = spec _c
     emu.ctx_set(v_raw=args[1])
-    cargs = (E.CTX, args[0], E.OUT)
+    cargs = (E.CTX, args[0], priv.get("_c", 0), E.OUT)
   elif name == "stage_ff":
     cargs = (args[0],)
-  elif name == "stage_law":
+  elif name == "stage_law":                  # revision 2.9: C stage_law(in) (theta_a no longer used)
+    cargs = (E.CTX,)
+  elif name == "stage_blend":                # revision 2.7: spec stage_blend(c_a, v_raw), C stage_blend(in, c_a)
+    emu.ctx_set(v_raw=args[1])
     cargs = (E.CTX, args[0])
   elif name == "stage_output":
     cargs = (E.CTX, args[0], args[1], args[2])
@@ -626,6 +650,10 @@ def run_detector(emu, rng):
 
 STATE_CHECKED = ("slot_consumed", "slot_cmp", "mode_class", "armed", "steering", "law_latched", "ref_latched", "fault",
                  "g_auth", "gl", "i_q16", "r_q8", "v_q8", "tgt_acc", "ref_m16")
+if C.BUILD_ID >= 0x0C and "wop_f" in C.STATE_FIELDS:   # revision 2.6.0: state_ok also bounds wop_f (the flip census missed
+  STATE_CHECKED += ("wop_f",)                          # neg_no_wop_state_check)
+if "wop_h0" in C.STATE_FIELDS:   # revision 2.6.2: the history words have no range term; flipped, the cave must accept
+  STATE_CHECKED += tuple(f"wop_h{k}" for k in range(C.WOP_NH))   # them exactly as the spec does (flips_missed)
 
 
 def run_state_ok(emu, rng):
@@ -715,7 +743,9 @@ def run_ranges(emu, rng):
   rows = C.fw_range_table()
   out = {"blocks": 0, "mismatch": 0, "spec_accept": 0, "spec_refuse": 0, "rows": len(rows), "words": 0,
          "word_ok_vectors": 0, "examples": []}
-  bases = [C.serialise_cal(CS.load(n)) for n in ("cal_first_drive", "cal_fd_v3", "cal_fd_r5", "cal_target_r5")]
+  import scenarios as SC     # 2.8 round 4: cal_fd_v3 with auth_d at the cave's floor in 2.7 (cross rule auth_at_limit)
+  bases = [SC.cal_blob(SC._v3_at_limit(n)) if n == "cal_fd_v3" else C.serialise_cal(CS.load(n))
+           for n in ("cal_first_drive", "cal_fd_v3", "cal_fd_r5", "cal_target_r5")]
   bases.append(C.serialise_cal())
   row_of = {r[0]: k for k, r in enumerate(rows)}
 
@@ -725,11 +755,12 @@ def run_ranges(emu, rng):
     want_r, want_ok = int(cal.ranges_ok()), int(cal.ok())
     got_r, got_ok = emu.call("ranges_ok"), emu.call("cal_ok")
     bad = (got_r, got_ok) != (want_r, want_ok)
-    for name, i in words:
+    # revision 2.8: word_ok is gone from the cave (dead code); row_ok(row) against every word of the row in the spec
+    for name in dict.fromkeys(name for name, i in words):
       out["word_ok_vectors"] += 1
-      if emu.call("word_ok", row_of[name], i) != int(cal.word_ok(name, i)):
+      if emu.call("row_ok", row_of[name]) != int(all(cal.word_ok(name, j) for j in range(rows[row_of[name]][1]))):
         bad = True
-        tag = (tag, "word_ok", name, i)
+        tag = (tag, "row_ok", name)
     out["blocks"] += 1
     out["spec_accept" if want_r else "spec_refuse"] += 1
     if bad:
@@ -779,10 +810,13 @@ def run_ranges(emu, rng):
 
 
 # words the revision 2.5.2 cross-field rules read (consts.cross_field_fail)
-CROSS_WORDS = ("spd_axis", "spd_recip_q16", "law_t0", "law_t1", "law_t2", "law_t3", "law_shelf_q16", "law_floor_q16",
-               "law_s01_q16", "law_s23_q16", "ff_knee_q8", "ff_knee_recip_q24", "g_min", "g_max", "d_max",
-               "global_scale_q16", "rl_release_d", "law_dn_q16", "law_latch_n", "ffcap_d", "auth_d", "cap_a", "lock_a",
-               "taper_zero_a", "clamp_row", "law_toff", "law_hi", "rl_d")
+CROSS_WORDS = ("spd_axis", "spd_recip_q16", "ff_knee_q8", "ff_knee_recip_q24", "g_min", "g_max", "d_max",
+               "global_scale_q16", "rl_release_d", "law_latch_n", "ffcap_d", "auth_d", "cap_a", "lock_a",
+               "taper_zero_a", "clamp_row", "law_toff", "law_hi", "rl_q10",
+               "hands_t_on", "hands_t_off", "law_stock_n")     # revision 2.7 (round 4: hand_over reads law_stock_n, not H)
+if getattr(C, "FFCAP_KV_RULE", False):   # revision 2.6.2: ffcap_le_auth also reads kv_q16 and kv_sat
+  CROSS_WORDS += ("kv_q16", "kv_sat")
+CROSS_WORDS = tuple(w for w in CROSS_WORDS if w in C.CAL_OFFSETS)   # 2.8 round 3: removed words left the block
 
 
 def run_cross(emu, rng):
@@ -796,7 +830,9 @@ def run_cross(emu, rng):
   out = {"blocks": 0, "mismatch": 0, "spec_cross_refuse": 0, "spec_ok": 0, "by_rule": {}, "examples": []}
   bases = [C.serialise_cal(CS.load(nm)) for nm in ("cal_first_drive", "cal_fd_r5", "cal_target_r5")]
   bases.append(C.serialise_cal())
-  gdir = os.path.join(os.environ["EPS_SPEC_DIR"], "tests", "golden")
+  if getattr(C, "FFCAP_KV_RULE", False):   # revision 2.6.2: blocks with kv > 0 (the kv term of ffcap_le_auth is live)
+    bases += [C.serialise_cal(CS.load(nm)) for nm in ("cal_target_r8k", "cal_target_r8kx")]
+  gdir = os.path.join(os.environ["EPS_SPEC_DIR"], "tests", "golden", "rev27")   # 2.7 TRIAL
   for fn in sorted(_g.glob(os.path.join(gdir, "ticks_cross_*.json")) + _g.glob(os.path.join(gdir, "ticks_bounds_*.json"))):
     doc = json.load(open(fn))
     if doc.get("cal_overrides"):
@@ -981,6 +1017,66 @@ def run_fade_entry(emu, rng):
   return out
 
 
+def run_slew(emu, rng, n=6000):
+  """Revision 2.6.4 (P2): slew_ok and write_slot against the spec on random and edge (p, s, G, pair) vectors: p and s
+  over the whole s16 range and near each other (steps 0..40 slot units either way, across 0), G over -8..8200 (inside
+  and outside 64..4096, and 0 as the gate paths pass it), the pair intact or broken in one bit; write_slot also with
+  slot_consumed apart from mon_slot (the refused value replaced by 0, fault 14 latched, reason 14)."""
+  out = {"vectors": 0, "mismatch": 0, "refused": 0, "examples": []}
+  gs = (0, 1, 63, 64, 65, 344, 1024, 4095, 4096, 4097, -344, 8200)
+  for k in range(n):
+    p = rng.choice((rng.randrange(-32768, 32768), rng.randrange(-600, 600), 0))
+    s = rng.choice((rng.randrange(-32767, 32768), A.ssat(p + rng.randrange(-40, 41), C.S16_SYM), rng.randrange(-40, 41), 0))
+    g = rng.choice(gs) if k % 2 else rng.randrange(-8, 8200)
+    pair = rng.random() < 0.9
+    for nm in ("slew_ok", "write_slot"):
+      ref = _fresh_ref(steering=1)
+      ref.set("mon_slot", p)
+      ref.set("slot_consumed", A.ssat(p + rng.randrange(-30, 31), C.S16_SYM) if rng.random() < 0.3 else p)
+      if not pair:
+        ref.mem.wr(C.STATE_BASE + C.STATE_FIELDS["mon_cmp"][0], "u16", (~p ^ (1 << rng.randrange(16))) & 0xFFFF)
+      if nm == "slew_ok":
+        res, errs = _direct(emu, nm, ref, lambda r: (r.slew_ok(s, g), (s, g)))
+        out["refused"] += not res
+      else:
+        _, errs = _direct(emu, nm, ref, lambda r: (r.write_slot(s, g), (s, g)))
+      out["vectors"] += 1
+      if errs:
+        out["mismatch"] += 1
+        if len(out["examples"]) < 5:
+          out["examples"].append((nm, p, s, g, pair, errs[:2]))
+  return out
+
+
+def run_g_ok_raw(cave_bin, syms, rng):
+  """Revision 2.6.4 (P1): g_ok on blocks whose rl_d / rl_release_d words are written raw (0..70, past the range check,
+  which a valid block never is): the C's code caps against the spec's (rl_slot from min(rl_d, 5), rl_rel_slot from
+  min(rl_release_d, 8)) at G 70, 344, 1000 and 4096."""
+  out = {"vectors": 0, "mismatch": 0, "examples": []}
+  good = C.serialise_cal(C.cal_values({"g_min": 70, "g_max": 4096}))
+  # revision 2.7: the rate word is rl_q10 (1/1024 unit per tick), capped in code at RL_Q10_MAX = 5296
+  for rl, rel in [(a, b) for a in (0, 1, 1024, 5120, 5295, 5296, 5297, 8192, 16384, 71680) for b in (0, 1, 7, 8, 9, 16, 64, 70)]:
+    blob = bytearray(good)
+    struct.pack_into(">i", blob, C.CAL_OFFSETS["rl_q10"][0], rl)
+    struct.pack_into(">i", blob, C.CAL_OFFSETS["rl_release_d"][0], rel)
+    blob = bytes(blob)
+    emu = E.CaveEmu(make_image(cave_bin, blob), syms, cov=False)
+    for g in (70, 344, 1000, 4096):
+      ref = _fresh_ref(blob)
+      ref.mem.wr(C.G_ADDR, "s16", g)
+      _, errs = _direct(emu, "g_ok", ref, lambda r: (r.g_ok(), ()))
+      want = (max(1, ((min(rl, 5296)) * ((1 << 24) // g)) >> 24),
+              -(-(min(rel, 8) * ((1 << 24) // g)) // (1 << 14)) if rel > 0 else 0)
+      if (ref.st("rl_slot"), ref.st("rl_rel_slot")) != want:
+        errs = errs + [f"spec {ref.st('rl_slot')},{ref.st('rl_rel_slot')} want {want}"]
+      out["vectors"] += 1
+      if errs:
+        out["mismatch"] += 1
+        if len(out["examples"]) < 5:
+          out["examples"].append((rl, rel, g, errs[:2]))
+  return out
+
+
 def run_interp_corrupt(cave_bin, syms, rng):
   """Revision 2.4 B2: interp and interp_floor against the spec on blocks whose words are each inside their range but
   inconsistent (spec tests/test_rev24.corner_block: all upper, all lower, and lo/hi mixes), where the fraction
@@ -1022,9 +1118,10 @@ def run_cal_ok(cave_bin, syms):
   """cal_ok on: good block; magic, version, length broken; one data byte changed (sum); sum_fix off by one."""
   good = C.serialise_cal()
   cases = {"good": (good, 1)}
-  for name, val in (("magic", 0x4D5A4130), ("version", 1), ("version", 3), ("version", 4), ("version", 5),
-                    ("version", 7),
-                    ("length", C.CAL_LENGTH + 2)):
+  # revision 2.6: the neighbouring versions are refused (2.5.x: 7, as before; 2.6: 6, a 2.5.x block, and 8)
+  bad_ver = (7,) if C.CAL_VERSION == 6 else (C.CAL_VERSION - 1, C.CAL_VERSION + 1)
+  for name, val in ((("magic", 0x4D5A4130), ("version", 1), ("version", 3), ("version", 4), ("version", 5))
+                    + tuple(("version", v) for v in bad_ver) + (("length", C.CAL_LENGTH + 2),)):
     b = bytearray(good)
     struct.pack_into(">i", b, C.CAL_OFFSETS[name][0], val)
     cases[f"bad_{name}_{val}"] = (bytes(b), 0)
@@ -1043,8 +1140,22 @@ def run_cal_ok(cave_bin, syms):
   cases["byte_after_block"] = (good + b"\0\x5a", 1)   # bytes after the block do not count
   # revision 2.4: a block the sum accepts but the range table refuses (rl_d 17 > 16, re-sealed)
   b = bytearray(good)
-  struct.pack_into(">i", b, C.CAL_OFFSETS["rl_d"][0], 17)
-  cases["bad_range_rl_d_resealed"] = (_reseal(b), 0)
+  struct.pack_into(">i", b, C.CAL_OFFSETS["rl_q10"][0], 17 << 10)
+  cases["bad_range_rl_q10_resealed"] = (_reseal(b), 0)
+  # revision 2.6.4 (P1, P3): the tighter bounds, each just past its new bound (each passed 2.6.3's), and just inside
+  if getattr(C, "SLEW_MON", False):
+    for name, i, val, ok in (("rl_q10", 0, 5297, 0), ("rl_q10", 0, 5296, 1), ("rl_q10", 0, 1023, 0),
+                             ("eng_q8", 2, 65536, 0), ("eng_q8", 5, 65535, 1),
+                             ("law_latch_n", 0, 0, 0), ("law_latch_n", 0, 189, 0), ("law_latch_n", 0, 1, 1), ("law_hi", 0, 769, 0),
+                             ("h_n", 0, 26, 0), ("h_n", 0, 25, 1), ("law_stock_n", 0, 0, 0), ("law_stock_n", 0, 351, 0), ("h_dmin", 0, 65, 0), ("h_dmin", 0, 64, 1), ("h_k_q16", 0, 0, 1), ("h_lo", 0, 768, 1),
+                             ("hands_n_on", 0, 0, 0), ("hands_n_off", 0, 256, 0), ("h_lo", 0, 127, 0), ("h_k_q16", 0, 65537, 0), ("h_k_q16", 0, 65536, 1), ("h_up_q16", 0, 0, 0), ("h_dmin", 0, 2048, 0), ("rl_release_d", 0, 9, 0), ("rl_release_d", 0, 8, 1),
+                             ("kpo_q16", 0, 0, 0), ("kpo_q16", 3, 0, 0), ("kpi_q16", 0, 0, 0), ("kpi_q16", 5, 0, 0),
+                             ("kpo_q16", 0, 1, 1), ("kpi_q16", 5, 1, 1)):
+      if name not in C.CAL_OFFSETS:   # 2.8 round 3: removed words left the block
+        continue
+      b = bytearray(good)
+      struct.pack_into(">i", b, C.CAL_OFFSETS[name][0] + 4 * i, val)
+      cases[f"r264_{name}{i}_{val}_resealed"] = (_reseal(b), ok)
   # revision 2.5: the seed_n pair broken (re-sealed), and seed_n below its range with the pair intact
   b = bytearray(good)
   b[C.CAL_OFFSETS["seed_n_cmp"][0] + 1] ^= 1
@@ -1071,7 +1182,9 @@ def sweeps24(cave_bin, syms, report):
             ("scrub", lambda: run_scrub(emu24, random.Random(2404))),
             ("stale", lambda: run_stale(emu24, random.Random(2405))),
             ("fade_entry", lambda: run_fade_entry(emu24, random.Random(2406))),
-            ("interp_corrupt", lambda: run_interp_corrupt(cave_bin, syms, random.Random(2407))))
+            ("interp_corrupt", lambda: run_interp_corrupt(cave_bin, syms, random.Random(2407))),
+            ("slew", lambda: run_slew(emu24, random.Random(2641))),
+            ("g_ok_raw", lambda: run_g_ok_raw(cave_bin, syms, random.Random(2642))))
   report["sweeps24"] = {}
   for nm, fn in sweeps:
     r = fn()

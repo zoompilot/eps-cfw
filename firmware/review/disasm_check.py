@@ -71,10 +71,24 @@ def main():
   od = parse_objdump(os.path.join(out, "cave.dis"))
   md = cs.Cs(cs.CS_ARCH_SH, cs.CS_MODE_SH2A | cs.CS_MODE_BIG_ENDIAN)
   # literal pool addresses from objdump's pc-relative loads ("mov.l 4bb08 <sym+0x8>,r3")
-  pool = {}
+  # Revision 2.6.0: a load objdump decoded from inside a literal pool word is data, not code (the 2.6.0 cave's literal
+  # 0x0004d390 at 0x4db94 decodes at 0x4db96 as "mov.l 0x4ddd8,r3", which made the real code at 0x4ddd8 a "pool").
+  # Its target is not a pool entry: the pool is taken to its fixpoint over loads that do not sit inside a pool word.
+  # Stricter, not looser: such a target is then compared as instructions; every real pool word stays one.
+  loads = []
   for a, raw, m, ops in od:
     mm = re.match(r"(mov\.[lw])\s+([0-9a-f]+)\s*(?:<[^>]*>)?,", m + " " + ops)
-    if mm: pool[int(mm.group(2), 16)] = 4 if mm.group(1) == "mov.l" else 2
+    if mm: loads.append((a, int(mm.group(2), 16), 4 if mm.group(1) == "mov.l" else 2))
+  pool = {t: n for a, t, n in loads}
+  while True:
+    inside = {p + i for p, n in pool.items() for i in range(n)}
+    nxt = {}
+    for a, t, n in loads:
+      if a not in inside:
+        nxt[t] = n
+    if nxt == pool:
+      break
+    pool = nxt
   byaddr = {a: (raw, m, ops) for a, raw, m, ops in od}
   # WP6 rev 2.2: GCC switch tables ("mova T,r0 ... mov.w @(r0,rX),rX ; braf rX"): T holds N+1 .word offsets, N from the
   # bound test "mov #N,r1 ; cmp/hi r1,rX" just before. Compared as data; each entry must land on an objdump insn.

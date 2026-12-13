@@ -24,28 +24,55 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 FW = os.path.dirname(HERE)
 # The spec directory: EPS_SPEC_DIR if set (revision 2.3 lives in eps_angle/spec23), else the sibling "spec".
-SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(os.path.dirname(FW), "spec25"))
+SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(os.path.dirname(FW), "spec29"))
 sys.path.insert(0, SPEC)
 import consts as C  # noqa: E402
 sys.path.insert(0, HERE)
 import entries as ENT  # noqa: E402
-# revision guard: the cave sources are revision 2.5.3 (calibration v6, layout 4, BUILD 0x0A, split scrub, permit pair,
-# engage-seed routine at the second entry, the entry_live gate, cross-field rules in cal_ok, lock-zone bounds 490/480)
-assert (getattr(C, "CAL_VERSION", 0) == 6 and getattr(C, "LAYOUT_VERSION", 0) == 4 and getattr(C, "BUILD_ID", 0) == 10
-        and getattr(C, "CROSS_RULES", None) == ("spd_axis_order", "spd_recip", "law_order", "law_slopes",
-                                                 "ff_knee_recip", "g_pair", "release_bound", "ffcap_le_auth",
-                                                 "cap_le_lock", "taper_le_cap", "clamp_le_cap", "toff_le_hi",
-                                                 "cap_slope")
+# revision guard: the cave sources are revision 2.6.3 (calibration v8, layout 4, BUILD 0x0C, split scrub, permit pair,
+# engage-seed routine at the second entry, the entry_live gate, cross-field rules in cal_ok, lock-zone bounds 490/480,
+# the busy-0x6B2 counter hand-back in tx_send, the R8 loop law, the kv target-rate feed-forward with kv_q16 a knot table
+# and kv_sat a steering word; 2.6.2: the w_op FIR on the history wop_h0..wop_h10 at 0x08C (an array in the C struct)
+# and the kv term of the ffcap_le_auth cross rule; 2.6.3: the feed-forward clamped to +-A(v), FF_CLAMP_AUTH; 2.6.4: the
+# output rate capped in code at the stock slew, the slew monitor on mon_slot/mon_cmp at 0x086/0x088, R_SLEW 14, SLEW_MON)
+# revision 2.8 TRIAL (BUILD 0x0E, calibration v10, 4240 bytes; the tracking self-check, reason 15, the assisting hand,
+# state tc_ctr / tcf at 0x0B0 / 0x0B2). Revision 2.7 TRIAL, round 3 (BUILD 0x0D, calibration v9, layout 4; the block's address is asserted below): the
+# opposing-hand gain H (state gh), the mandatory hand-over latch (range row and cross rule hand_over), the hands-on
+# level (hands, hand_ctr), the engage blend (stage_blend, state blend), no gain ramp, no driver yield, rl_q10 and the
+# stock-rate monitor limit.
+assert (getattr(C, "REV27_LAW", False) is True and getattr(C, "REV27_LAYOUT", False) is True
+        and getattr(C, "FF_CLAMP_AUTH", False) is True and getattr(C, "SLEW_MON", False) is True
+        and C.RL_Q10_MAX == 5296 and C.MON_LIM == 5296 and C.CAL_BOUNDS["rl_q10"][1] == C.RL_Q10_MAX
+        and C.RL_RELEASE_D_MAX == 8 and C.R_SLEW == 14 and not hasattr(C, "YIELD_TX_K")
+        and C.STATE_FIELDS.get("mon_slot") == (0x086, "s16") and C.STATE_FIELDS.get("mon_cmp") == (0x088, "u16")
+        and "yld" not in C.STATE_FIELDS and C.STATE_FIELDS.get("hands") == (0x0A4, "u8")
+        and C.STATE_FIELDS.get("hand_ctr") == (0x0A5, "u8") and C.STATE_USED == 0x0B8 and C.STATE_FIELDS.get("dr_ctr") == (0x0B4, "u8") and (C.DR_N, C.DR_ADD16, C.TC_HOLD_T) == (250, 24, 384) and C.STATE_FIELDS.get("tc_ctr") == (0x0B0, "u16") and C.STATE_FIELDS.get("tcf") == (0x0B2, "u8") and C.R_TRACK_FAULT == 15 and C.TC_CTR_BOUND == 251 and C.TC_TRIPS_MAX == 2 and C.STATE_FIELDS.get("tc_trips") == (0x0B3, "u8") and C.STATE_FIELDS.get("tk") == (0x1FC, "u8") and C.STATE_FIELDS.get("tk_cmp") == (0x1FD, "u8") and C.TK_KEEP_OFF == 0x1FC and C.GATE_TOL16 == 36 and "tc_st" not in C.STATE_FIELDS and C.TC_BAND_A == (3200, 1600, 800, 480, 320, 240) and C.TC_STALL_A == (0, 6400, 960, 544, 544, 480) and (C.TC_FRAC_Q8, C.TC_KW, C.TC_V0, C.TC_W, C.AST_DB) == (179, 2, 12, 16, 480) and C.STATE_FIELDS.get("blend") == (0x0A8, "s32") and C.STATE_FIELDS.get("gh") == (0x0AC, "s32")
+        and "law_latch_n" not in C.CAL_OFFSETS and "law_hi" not in C.CAL_OFFSETS and C.HAND_OVER_TICKS == 350
+        and C.CAL_VERSION == 12 and C.LAYOUT_VERSION == 4 and C.BUILD_ID == 0x11
+        and C.KNOT_TABLES[-3:] == ("ffcap_d", "kv_q16", "ast_a")
+        and C.PAGE_SEQ == (C.PAGE_LOOP, C.PAGE_MOTOR, C.PAGE_LAW, C.PAGE_LOOP, C.PAGE_MOTOR, C.PAGE_LAW, C.PAGE_SPEED, C.PAGE_IDENT)
+        and not any(k in C.CAL_OFFSETS for k in C.DEAD_28_SCALARS + C.DEAD_28_TABLES + C.DEAD_28_YLD) and C.STEER_WORDS[-3:] == ("law_stock_n", "tc_n", "ast_t") and C.CAL_BOUNDS["h_dmin"][:2] == (0, 64) and C.CAL_BOUNDS["law_stock_n"][:2] == (1, 350) and C.STATE_FIELDS.get("h_ctr") == (0x0A6, "u8")
+        and "law_t0" not in C.CAL_OFFSETS and "kp_pd_q16" not in C.CAL_OFFSETS and "rl_d" not in C.CAL_OFFSETS
+        and getattr(C, "WOP_NH", 0) == 11 and getattr(C, "WOP_FIR_SHIFT", 0) == 6
+        and all(C.STATE_FIELDS.get(f"wop_h{k}") == (0x08C + 2 * k, "s16") for k in range(11))
+        and getattr(C, "E_INT_SAT", 0) == 160
+        and C.CROSS_RULES == ("spd_axis_order", "spd_recip", "ff_knee_recip", "g_pair", "release_bound",
+                              "hand_over", "ffcap_le_auth", "taper_le_cap", "clamp_le_cap",
+                              "cap_slope", "auth_at_limit", "spd_axis_fixed")
         and C.CAL_BOUNDS["lock_a"][1] == 490 * C.A_PER_DEG and C.CAL_BOUNDS["cap_a"][1] == 480 * C.A_PER_DEG
         and C.CAL_BOUNDS["taper_zero_a"][1] == 480 * C.A_PER_DEG
-        and C.CAL_ADDR == 0x4EC00 and C.STATE_SIZE == 0x200 and "permit" in C.STATE_FIELDS and "range_ix" in C.STATE_FIELDS
+        and C.CAL_ADDR == 0x4F00C and C.CAL_LENGTH == 4084 and C.CAL_ADDR + C.CAL_LENGTH + C.CAL_RESERVE == C.CAVE_END + 1
+        and C.STATE_SIZE == 0x200 and "permit" in C.STATE_FIELDS and "range_ix" in C.STATE_FIELDS
         and hasattr(C, "SEED_BASE") and hasattr(C, "IO_WORDS") and C.SCRUB_HALFWORDS == 64), \
-  f"{SPEC} is not spec revision 2.5.3; the cave sources are 2.5.3 (BUILD 0x0A; set EPS_SPEC_DIR to that spec)"
+  f"{SPEC} is not spec revision 2.7 trial; the cave sources are 2.7 (BUILD 0x0D; set EPS_SPEC_DIR to the trial's spec27)"
 SPEC_SHA = hashlib.sha256(open(os.path.join(SPEC, "consts.py"), "rb").read()).hexdigest()
 
 IMG = os.environ.get("EPS_STOCK_IMAGE", "")   # your own stock image backup (read only)
 
 SIZES = {"u8": 1, "s8": 1, "u16": 2, "s16": 2, "u32": 4, "s32": 4, "b8": 8}
+# revision 2.6.2: state fields the C struct holds as one array: base -> count. consts names them base0..base{n-1}, at
+# consecutive offsets of one kind (asserted); the struct has "int16_t wop_h[11]" and the cave indexes it.
+STATE_ARRAYS = {"wop_h": 11}
 CTYPE = {"u8": "uint8_t", "s8": "int8_t", "u16": "uint16_t", "s16": "int16_t", "u32": "uint32_t", "s32": "int32_t"}
 
 
@@ -88,6 +115,7 @@ TICK_IN_FIELD = {
   "MOTOR_W": "motor_w", "DRIVER_T": "driver_t", "G_ADDR": "g", "SLOT": "slot_entry", "STOCK_LIM": "stock_lim",
   "MOTOR_CMD": "motor_cmd", "SPEED_TARGET": "speed_target", "SPEED_BAD": "speed_bad",
   "TICK_T0": "tick_t0", "TICK_C50": "tick_c50", "FADE_GAIN": "fade_gain", "CRC_PTR_B": "crc_b",     # revision 2.4
+  "STOCK_OVR_CNT": "stock_ovr",                                                                     # revision 2.7 round 4
 }
 # revision 2.5: snapshot words without a consts name (the seed routine's block, read for page TBAR byte 6 only)
 TICK_IN_FIELD_ADDR = {"seed_magic": lambda: C.SEED_BASE + C.SEED_FIELDS["magic"][0],
@@ -183,7 +211,9 @@ def main():
   a = L.append
   a("/*")
   a(" * GENERATED by firmware/gen/gen_consts.py from the spec and the stock image.")
-  a(f" * spec dir {os.path.relpath(SPEC, os.path.dirname(FW))}")
+  # recorded relative to eps_angle (the build location is not part of the record); builder check 4.20 reads its basename
+  rel = os.path.relpath(SPEC, os.path.dirname(FW))
+  a(f" * spec dir {SPEC if rel.startswith('..') else rel}")
   a(f" * consts.py sha256 {SPEC_SHA}")
   a(" * Do not edit. Every number the cave uses comes from here.")
   a(" */")
@@ -203,7 +233,7 @@ def main():
              "FADE_GAIN", "FADE_INTEG", "BUZZ_FLAG", "SLOT", "STOCK_LIM", "STOCK_TABLE_MAX", "MOTOR_CMD",
              "SPEED_TARGET", "SPEED_BAD", "SPEED_SUBST_RAW",
              "FADE_FULL_GAIN", "FADE_FULL_INTEG",
-             "TICK_T0", "TICK_C50", "CRC_PTR_B", "STOCK_OUT_CLAMP"):
+             "TICK_T0", "TICK_C50", "CRC_PTR_B", "STOCK_OUT_CLAMP", "STOCK_OVR_CNT"):
     d(nm, getattr(C, nm))
   a("")
   a("/* ---- revision 2.4: call-gap detector, wall-clock stale, rolling calibration check, state checks ---- */")
@@ -282,9 +312,18 @@ def main():
     d(nm, getattr(C, nm))
   a("")
   a("/* ---- fixed point ---- */")
-  for nm in ("A_PER_M16", "A_PER_TGT", "Q16", "Q8", "S16_SYM", "GINV_SHIFT", "SLOT_SHIFT", "FLAG_LOOP_PD", "FLAG_FF_CAP", "N_SPD",
-             "ROW_LEN", "LAW_MIN_GAP", "RELEASE_BOUND_TICKS", "SPEED_SLEW_DN_Q15", "SPEED_SLEW_UP_Q15", "UDIV24_MAX"):
+  for nm in ("A_PER_M16", "A_PER_TGT", "Q16", "Q8", "S16_SYM", "GINV_SHIFT", "SLOT_SHIFT", "FLAG_WOP_LPF", "WOP_FIR_SHIFT",
+             "WOP_NH", "E_INT_SAT", "FLAG_FF_CAP", "N_SPD",
+             "ROW_LEN", "LAW_MIN_GAP", "RELEASE_BOUND_TICKS", "SPEED_SLEW_DN_Q15", "SPEED_SLEW_UP_Q15", "UDIV24_MAX",
+             "RL_Q10_MAX", "RL_RELEASE_D_MAX", "MON_G_MIN", "MON_G_MAX", "MON_LIM", "BLEND_BOUND", "HAND_OVER_TICKS", "TC_CTR_BOUND", "TC_TRIPS_MAX", "TK_KEEP_OFF", "GATE_TOL16", "DR_N", "DR_ADD16", "TC_HOLD_T", "TC_FRAC_Q8", "TC_KW", "TC_V0", "TC_W", "AST_DB"):
     d(nm, getattr(C, nm))
+  # revision 2.6.2: the w_op FIR's weights (rodata int8_t[WOP_NH + 1]; each fits s8, they sum to 2^WOP_FIR_SHIFT)
+  assert len(C.WOP_FIR_W) == C.WOP_NH + 1 and all(0 < w < 128 for w in C.WOP_FIR_W)
+  assert sum(C.WOP_FIR_W) == 1 << C.WOP_FIR_SHIFT
+  a(f"#define WOP_FIR_W_INIT {{{', '.join(str(w) for w in C.WOP_FIR_W)}}}")
+  a(f"#define TC_BAND_A_INIT {{{', '.join(str(w) for w in C.TC_BAND_A)}}}")
+  a(f"#define TC_STALL_A_INIT {{{', '.join(str(w) for w in C.TC_STALL_A)}}}")
+  a(f"#define SPD_AXIS_CODE_INIT {{{', '.join(str(w) for w in C.SPD_AXIS_CODE)}}}")
   a("")
   a("/* ---- calibration block (big endian, at CAL_ADDR): CAL_<name> = byte offset, CALN_<name> = count ---- */")
   for nm in ("CAL_MAGIC", "CAL_VERSION", "CAL_LENGTH"):
@@ -299,6 +338,7 @@ def main():
   d("CAN_TRANSMIT", can_tx, "can_transmit(handle): r4 = handle, returns r0")
   d("TX_HANDLE_6B2", tx["6B2"]["handle"], f"mailbox 0x{tx['6B2']['mailbox']:X}")
   d("TX_BUF_6B2", tx["6B2"]["buf"])
+  d("TX_PEND_6B2", C.TX_PEND[tx["6B2"]["handle"]], "can_transmit's pending halfword for handle 2 (-1 = free; rev 2.5.4)")
   d("TX_HANDLE_6B3", tx["6B3"]["handle"], f"mailbox 0x{tx['6B3']['mailbox']:X}")
   d("TX_BUF_6B3", tx["6B3"]["buf"])
   a("")
@@ -311,24 +351,39 @@ def main():
   pos = 0
   pad = 0
   fields = sorted(C.STATE_FIELDS.items(), key=lambda kv: kv[1][0])
+  arrays = {}
+  for base, n in STATE_ARRAYS.items():
+    off0, kind0 = C.STATE_FIELDS[f"{base}0"]
+    assert all(C.STATE_FIELDS[f"{base}{k}"] == (off0 + k * SIZES[kind0], kind0) for k in range(n)), base
+    assert f"{base}{n}" not in C.STATE_FIELDS, base
+    arrays.update({f"{base}{k}": (base, k, n) for k in range(n)})
   for name, (off, kind) in fields:
     assert off >= pos, name
+    sz = SIZES[kind]
+    if name in arrays and arrays[name][1] > 0:
+      assert off == pos, name             # inside the array declared at its element 0
+      pos = off + sz
+      continue
     if off > pos:
       a(f"  uint8_t _pad{pad}[{off - pos}];")
       pad += 1
-    sz = SIZES[kind]
     assert off % min(sz, 4) == 0, f"{name} misaligned"
-    if kind == "b8":
+    if name in arrays:
+      a(f"  {CTYPE[kind]} {arrays[name][0]}[{arrays[name][2]}];")
+    elif kind == "b8":
       a(f"  uint8_t {name}[8];")
     else:
       a(f"  {CTYPE[kind]} {name};")
     pos = off + sz
-  assert pos <= C.STATE_USED <= C.STATE_SIZE
+  # round 5: every field below STATE_USED except the kept trip pair in the last word (TK_KEEP_OFF)
+  assert all(o + SIZES[k] <= C.STATE_USED or o >= C.TK_KEEP_OFF for _, (o, k) in fields) and pos <= C.STATE_SIZE
+  assert C.STATE_USED <= C.TK_KEEP_OFF
   a(f"  uint8_t _tail[{C.STATE_SIZE - pos}];")
   a("};")
   a(f"_Static_assert(sizeof(struct cave_state) == {C.STATE_SIZE}, \"state block size\");")
   for name, (off, kind) in fields:
-    a(f"_Static_assert(offsetof(struct cave_state, {name}) == 0x{off:03X}, \"{name}\");")
+    member = f"{arrays[name][0]}[{arrays[name][1]}]" if name in arrays else name
+    a(f"_Static_assert(offsetof(struct cave_state, {member}) == 0x{off:03X}, \"{name}\");")
   a("#endif")
   a("")
   a("#endif")

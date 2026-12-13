@@ -40,6 +40,8 @@ CALS = {
   "fd_r5": "cal_fd_r5",
   "off_750": ["cal_first_drive", {"seed_n": 750}],
 }
+if getattr(C, "BUILD_ID", 0) >= 0x0C:   # revision 2.6.0 (as the r8_trial corpus): the R8 and FB0 calibrations
+  CALS.update({"target_r8": "cal_target_r8", "target_fb0": "cal_target_fb0"})
 ATTACKS = ("seed_flip", "seed_poke", "r14_xor", "permit", "f211", "speed_bad", "ovr", "cal_seed_n", "disengage")
 ATTACK_W = (6, 3, 3, 3, 2, 2, 1, 0.3, 1)            # read flips most often; a flash flip ends the seeding for good
 

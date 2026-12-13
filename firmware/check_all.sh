@@ -9,7 +9,7 @@
 # tools check the seed entry too. The whole-firmware runs (proof 3) are emu/run25.sh (per drive); they take minutes each.
 # Long: unit.py and ticks.py at default sizes take tens of minutes each; run with output to a log.
 set -euo pipefail
-export EPS_SPEC_DIR=${EPS_SPEC_DIR:?set EPS_SPEC_DIR to the spec revision to prove against (eps_angle/spec25)}
+export EPS_SPEC_DIR=${EPS_SPEC_DIR:?set EPS_SPEC_DIR to the spec revision to prove against (spec29)}
 cd "$(dirname "$0")"
 CAP=${CAP:-${EPS_CAPSTONE_PY:?set EPS_CAPSTONE_PY}}
 R=results25

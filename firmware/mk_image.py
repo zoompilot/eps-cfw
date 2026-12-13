@@ -25,7 +25,7 @@ import sys
 
 # EPS_SPEC_DIR if set (revision 2.2: eps_angle/spec22), else the sibling "spec"
 SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR")
-                       or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "spec25"))
+                       or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "spec29"))
 sys.path.insert(0, SPEC)
 import consts as CONSTS  # noqa: E402
 import cal_sources as CS  # noqa: E402

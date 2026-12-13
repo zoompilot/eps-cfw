@@ -38,7 +38,8 @@ _Static_assert(offsetof(struct tick_in, crc_b) == 52 && sizeof(TI_F(crc_b)) == 4
 _Static_assert(offsetof(struct tick_in, seed_magic) == 56 && sizeof(TI_F(seed_magic)) == 4 && ((__typeof__(TI_F(seed_magic)))-1 < 0) == 0, "tick_in.seed_magic != SNAPSHOT 0xFFF85F00 u32");
 _Static_assert(offsetof(struct tick_in, seed_count) == 60 && sizeof(TI_F(seed_count)) == 2 && ((__typeof__(TI_F(seed_count)))-1 < 0) == 0, "tick_in.seed_count != SNAPSHOT 0xFFF85F18 u16");
 _Static_assert(offsetof(struct tick_in, seed_count_cmp) == 62 && sizeof(TI_F(seed_count_cmp)) == 2 && ((__typeof__(TI_F(seed_count_cmp)))-1 < 0) == 0, "tick_in.seed_count_cmp != SNAPSHOT 0xFFF85F1A u16");
-#define SNAPSHOT_BYTES 64
+_Static_assert(offsetof(struct tick_in, stock_ovr) == 64 && sizeof(TI_F(stock_ovr)) == 2 && ((__typeof__(TI_F(stock_ovr)))-1 < 0) == 0, "tick_in.stock_ovr != SNAPSHOT 0xFFF85C76 u16");
+#define SNAPSHOT_BYTES 66
 #define SI_F(f) (((struct seed_in *)0)->f)
 _Static_assert(offsetof(struct seed_in, lk_state) == 0 && sizeof(SI_F(lk_state)) == 1 && ((__typeof__(SI_F(lk_state)))-1 < 0) == 0, "seed_in.lk_state != SEED_SNAPSHOT 0xFFF85C20 u8");
 _Static_assert(offsetof(struct seed_in, f211_0) == 1 && sizeof(SI_F(f211_0)) == 1 && ((__typeof__(SI_F(f211_0)))-1 < 0) == 0, "seed_in.f211_0 != SEED_SNAPSHOT 0xFFF8A17A u8");

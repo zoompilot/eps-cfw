@@ -101,7 +101,7 @@ def m1_stream(variant, t_switch):
     dt = t - t_switch
     if variant in ("torque_stop", "torque_flap"):      # revision 2.5: stock frames through a stop / creep
       return LOG
-    if variant in ("stop_go", "seed_torque_mix", "seed_sparse", "seed_permit_flip", "seed_conditions",
+    if variant in ("stop_go", "r157", "seed_torque_mix", "seed_sparse", "seed_permit_flip", "seed_conditions",
                    "seed_block_flip", "seed_pathb"):
       # revision 2.5: STANDBY 0.6 s, DRIVE (target sine) until the stop starts, STANDBY through the stop and until
       # 1 s into the pull-away (openpilot holding STANDBY while stopped), then DRIVE again
@@ -234,6 +234,23 @@ def install_m1(variant, t_switch):
       info["spin_window_virtual_s"] = (t_bad2, t_bad2 + (tl1 - tl0), SPIN_RATE, SPIN_AMP, SPIN_N)
       return sensors.Series(*zip(*pts)), torque
     replay.mazda_sensor_series = ss2
+  if SCEN.get("tq156") is not None:
+    # revision 2.6.0 behaviour runs (from control/r8_trial): route 156's logged driver torque replaces the drive's torque series from t_bad on, sample for sample
+    orig_ss3 = replay.mazda_sensor_series
+    t_bad3 = t_switch + STANDBY_S + BAD_AFTER_S
+
+    def ss3(d, smooth=True):
+      import sensors
+      angle, torque = orig_ss3(d, smooth)
+      a_, b_, tt_, tv_ = SCEN["tq156"]
+      tl0 = replay.TimeMap(0.0, 1.0).log(t_bad3)
+      tl1 = tl0 + (b_ - a_)
+      pts = [(t, v) for t, v in zip(torque.ts, torque.vs) if not tl0 <= t < tl1]
+      pts += [(tl0 + (t - a_), float(v)) for t, v in zip(tt_, tv_)]
+      pts.sort()
+      info["tq156_window_virtual_s"] = (t_bad3, t_bad3 + (b_ - a_), a_, b_, len(tt_))
+      return angle, sensors.Series(*zip(*pts))
+    replay.mazda_sensor_series = ss3
   if variant in ("override_torque", "torque_override"):
     # the driver grabs the wheel: the logged torque series gets +OVERRIDE_CNT counts for OVERRIDE_S, from t_bad
     # (time base: the series is in log time; replay maps virtual time to log time, the window is set in log time
@@ -279,7 +296,47 @@ def main():
   ap.add_argument("--switch-at", type=float, default=None, help="absolute virtual time of the M1 switch (first_engage)")
   ap.add_argument("--gap-ticks", type=int, default=0, help="gap_inject_*: passes with the output path skipped")
   ap.add_argument("--ramhash", action="store_true", help="per monitor tick: a hash of every 64-byte RAM line")
+  # revision 2.6.0 behaviour runs (from control/r8_trial): the route-157 stop and the route-156 driver-torque override
+  ap.add_argument("--r157", default=None, help="rlog pickle; with --m1 r157 the 0x202 speed of the log's stop replaces "
+                  "the drive's (log 366.5..381.5 s mapped to virtual 40.0 s)")
+  ap.add_argument("--r157-v0", type=float, default=40.0, help="virtual time of log 366.5 s")
+  ap.add_argument("--tq156", default=None, help="T0,T1: route-156 logged driver torque over log [T0, T1] s from t_bad")
+  ap.add_argument("--r156", default=None, help="rlog pickle of route 156 (needed with --tq156)")
+  ap.add_argument("--loopw", action="store_true", help="record the loop words of the cave's state block per call "
+                  "(on with --tq156; off by default, so older runs keep their record layout)")
+  ap.add_argument("--refuse-mark", choices=("own", "other"), default="own",
+                  help="--m1 refuse (revision 2.5.4): the busy mailbox's pending halfword holds its own handle (the "
+                       "previous frame still in it: the 0x6B2 hand-back case) or BUSY_MARK (refused, not ours)")
   x = ap.parse_args()
+  if x.r157:
+    import pickle as _pk
+    _D = _pk.load(open(x.r157, "rb"))
+    _t0 = _D["carState"]["t"][0]
+    _et = np.asarray(_D["ENGINE_DATA_0"]["t"]) - _t0
+    _ev = np.round(np.asarray(_D["ENGINE_DATA_0"]["SPEED"]) * 100).astype(int)
+    _off = x.r157_v0 - 366.5
+    SCEN.update(stop0=368.474 + _off, stand0=368.698 + _off, go=378.868 + _off, r157_off=_off)
+
+    def spd_r(t, et=_et, ev=_ev, off=_off):
+      tl = t - off
+      if tl < 366.5 or tl > 381.5:
+        return None
+      i = int(np.searchsorted(et, tl, side="right")) - 1
+      return int(ev[max(i, 0)])
+    SCEN["speed"] = spd_r
+  if x.loopw or x.tq156:   # only then (a run without it keeps the 2.5.x record layout, scen included)
+    SCEN["loopw"] = True
+  if x.tq156:
+    import pickle as _pk
+    if not x.r156:
+      ap.error("--tq156 needs --r156")
+    _D = _pk.load(open(x.r156, "rb"))
+    _t0 = _D["carState"]["t"][0]
+    _a, _b = (float(v) for v in x.tq156.split(","))
+    _tt = np.asarray(_D["STEER_TORQUE_0"]["t"]) - _t0
+    _tv = np.asarray(_D["STEER_TORQUE_0"]["STEER_TORQUE_SENSOR"], float)
+    _m = (_tt >= _a) & (_tt <= _b)
+    SCEN["tq156"] = (_a, _b, _tt[_m], _tv[_m])
   img = open(x.img, "rb").read()
   img_sha = hashlib.sha256(img).hexdigest()
   seg = os.path.basename(x.seg).replace(".pkl", "")
@@ -661,9 +718,12 @@ def main():
         st["n_drive"] = st.get("n_drive", -1) + 1
         hs = refuse_now(st["n_drive"])
         saved = {h: rd(TX_PEND_BUSY[h], 2) for h in hs}
+        # not -1, so can_transmit refuses [read 0x38BA4]: the handle itself (its previous frame still in the mailbox,
+        # what can_transmit leaves while a frame is pending) or BUSY_MARK (a value no accept stores)
+        marks = {h: (h if x.refuse_mark == "own" else BUSY_MARK) for h in hs}
         for h in hs:
-          cpu.write(TX_PEND_BUSY[h], 2, BUSY_MARK)   # not -1: as if a previous frame were still in this mailbox
-        st["refuse"] = (hs, saved)
+          cpu.write(TX_PEND_BUSY[h], 2, marks[h])
+        st["refuse"] = (hs, saved, marks)
       cpu.wwatch_clear()
       if SST["slow"] and SST["slow"][-1][0] >= t - 0.02 and len(SST["slow"]) <= 100 * len(x.slow_ms.split(",")):
         want_ms = SST["slow"][-1][1]
@@ -685,8 +745,9 @@ def main():
         st["pending"] = None
         refused = ()
         if st.get("refuse"):
-          hs, saved = st["refuse"]
-          refused = tuple(h for h in hs if rd(TX_PEND_BUSY[h], 2) == BUSY_MARK)   # untouched: can_transmit refused
+          hs, saved, marks = st["refuse"]
+          # untouched: can_transmit refused (or, after a 0x6B2 hand-back, was never called for the 0x6B3)
+          refused = tuple(h for h in hs if rd(TX_PEND_BUSY[h], 2) == marks[h])
           for h in hs:
             cpu.write(TX_PEND_BUSY[h], 2, saved[h])
         w = cpu.wwatch_log()
@@ -718,6 +779,17 @@ def main():
           mem.recording = True
           ref.fw_tick()
           mem.recording = False
+          ref_post_fw = mem.rd_bytes(C.STATE_BASE, C.STATE_SIZE)
+          fw_w = list(mem.writes)
+          # revision 2.5.4: the spec's transmit step too, with this call's injected refusals and the pending halfwords
+          # the cave found (the mark on a refused handle); the busy-0x6B2 hand-back changes the state block
+          if st.get("refuse"):
+            for h, mk in st["refuse"][2].items():
+              mem.wr(C.TX_PEND[h], "u16", mk)
+          ref_refuse = tuple(h for h in (st["refuse"][0] if st.get("refuse") else ()))
+          _, tx_sent, tx_refused = ref.tx_send(ref_refuse)
+          mem.writes = fw_w
+          rec["ref_tx_send"] = (tuple(tx_sent), tuple(tx_refused))
           errs = []
           if mem.rd_bytes(C.STATE_BASE, C.STATE_SIZE) != rec["state"]:
             d_ = [i for i in range(C.STATE_SIZE) if mem.rd_bytes(C.STATE_BASE + i, 1) != rec["state"][i:i + 1]]
@@ -764,7 +836,7 @@ def main():
           m2.recording = True
           ref2.fw_tick()
           m2.recording = False
-          if (m2.rd_bytes(C.STATE_BASE, C.STATE_SIZE) != ref.mem.rd_bytes(C.STATE_BASE, C.STATE_SIZE)
+          if (m2.rd_bytes(C.STATE_BASE, C.STATE_SIZE) != ref_post_fw
                   or m2.rd(C.SLOT, "s16") != ref.mem.rd(C.SLOT, "s16")):
             wchk["ref2_mismatch"] += 1
             wchk["ref2_mismatch_on_isr_tick"] = wchk.get("ref2_mismatch_on_isr_tick", 0) + tick_differs
@@ -772,6 +844,12 @@ def main():
               wchk["ref2_mismatch_same_inputs"] = wchk.get("ref2_mismatch_same_inputs", 0) + 1
             if wchk["first"] is None:
               wchk["first"] = (tick, t0)
+        if SCEN.get("loopw"):   # revision 2.6.0 behaviour runs: loop words of the emulator's own state block after the call
+          _sb = rec["state"]
+          rec["loopw"] = {k_: int.from_bytes(_sb[C.STATE_FIELDS[k_][0]:C.STATE_FIELDS[k_][0] + E.A.SIZE[C.STATE_FIELDS[k_][1]]],
+                                             "big", signed=C.STATE_FIELDS[k_][1].startswith("s"))
+                          for k_ in ("d_pre", "i_q16", "gl", "g_auth", "reason", "law_latched", "theta16", "wop_f", "wop_h0")
+                          if k_ in C.STATE_FIELDS}
         rec.pop("state")
         st["cave_cycles"].append(rec["cycles"])
         calls.append(rec)

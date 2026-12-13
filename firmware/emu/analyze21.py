@@ -253,10 +253,14 @@ def m1_check(r):
     if c.get("ref_tx") and c["ref_tx"][0]:
       p, fast, slow = c["ref_tx"]
       rf = c.get("refused_injected", ())
+      # revision 2.5.4: the spec's transmit step says what was handed over (after a 0x6B2 hand-back, no 0x6B3)
+      sent_ref, refused_ref = c.get("ref_tx_send", (None, None))
       if p & 1:
         (refused.update(["0x6B2"]) if 2 in rf else exp[MB_6B2].append((c["t"], fast)))
-      if p & 2:
+      if p & 2 and (sent_ref is None or 1 in sent_ref or 1 in refused_ref):
         (refused.update(["0x6B3"]) if 1 in rf else exp[MB_6B3].append((c["t"], slow)))
+      elif p & 2:
+        refused.update(["0x6B3 not handed over (hand-back)"])
   F = r["F"]
   bym = by_mailbox(r)
   for j, nm in ((MB_6B2, "0x6B2"), (MB_6B3, "0x6B3")):
