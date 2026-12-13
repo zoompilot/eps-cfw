@@ -23,6 +23,11 @@ sys.path.insert(0, HERE)
 import eval87 as E  # noqa: E402
 
 RN = E.RN
+# the job list reads the recorded drive windows and the held-window list; both are drive data, not in this repository
+if not (os.path.isfile(os.path.join(RN.PLANT, "windows.json"))
+        and os.path.isfile(os.path.join(RN.R.CONTROL, "rev2", "cache", "perf_sets.json"))):
+  pytest.skip("needs the recorded drive windows (EPS_PLANT_CACHE, control/rev2/cache/perf_sets.json)",
+              allow_module_level=True)
 CAL = os.environ.get("CL87_CAL", "cal_target_r9b")   # 2.8: the owner-approved calibration
 GROUPS = ("c1syn", "pulse", "c5", "c3", "held", "neg", "neg2", "neg3_10", "prop_n5m")
 GOOD = dict(error=None, mism=0, mism_first=[], n_called=10, viol=0, viol_kinds=[], viol_first=[], max_cyc=1,
