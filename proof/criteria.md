@@ -3,6 +3,133 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 -->
+# WP8 proof criteria, spec revision 2.6.0 (restated before the run, 2026-12-08)
+
+Written and committed before any proof-suite emulator run on a BUILD 0x0C image (the builder runs, the bare-core
+proofs of firmware/results26 and test_build_m1.py had run; no suite run had). It is copied verbatim to the top of
+proof/criteria.md when the 2.6.0 proof code is moved into proof/ (that move waits until no other suite or evaluate
+process is running). It supersedes the 2.5.4 restatement only where it restates a rule; everything else stands as
+written, including amendment A86 (8.6 refuse), L1-L11 and E1-E5, with the values below for 0x0C. No rule is loosened.
+
+## S0 inputs and images
+
+- Spec 2.6.0: `EPS_SPEC_DIR=eps_angle/spec26`, consts.py sha256
+  31c074b4b1eb5ae354716b0e8ce116a88fd51e8bfcd75c3b0c1839fd66795ed1, BUILD_ID 0x0C, CAL_VERSION 7, LAYOUT 4. The
+  behaviour change is the R8 loop law (spec26/ERRATA.md "Revision 2.6.0" K1). spec25/ stays 2.5.4.
+- Cave: builder/out/inputs/cave_41f4db1a (copy of firmware/out/cave), cave.bin sha256
+  41f4db1a3a6329085debc3f880674fbfc1b2069c02bd3031034af95c429ba4cc, 12174 bytes, byte-identical to the
+  control/r8_trial cave.
+- Builder: build_m1.py unchanged, `--cave-sha256` pinned, `--wp6-review
+  builder/out/inputs/wp6_review_260_392b97dd/review` (firmware review, emu, gen as of the 2.6.0 change; SHA256SUMS
+  inside). One review-tool change: disasm_check.py takes the literal pool to a fixpoint over loads that do not sit
+  inside a pool word (a load objdump decodes out of a literal is data). It is stricter: on the 2.5.4 cave a969dcac it
+  still finds 0 mismatches and now compares 33 more code rows as instructions that the old pool rule skipped as data.
+- Image (TEST), built twice (builder/out/final26_A from the builder directory, and from a scratch directory),
+  `diff -r` identical: cal_target_r8f (CAL_ID 0xF697):
+  bde8eb17e3dd28fcff31b3e47cbf9fc414dbe6b7780850e5f7c20b60bf19888c. Against the r8_trial image of the same cave and
+  block (a5543f1a..., firmware/images/test26_target_r8f.bin) only the SWID byte 0x37ED7 and the sum word differ.
+- At most 3 emulator processes of this suite at once.
+
+## S1 runs
+
+- cal_target_r8f gets the full set of R1 (as cal_target_r5 did for 2.5.4). The suite chooses the 2.6.0 profile from
+  the spec's BUILD_ID (suite.PROFILE); below 0x0C every pin and run set is the 2.5.4 one, unchanged.
+- No fd-family calibration exists for 2.6.0. R1/E2's second calibration is not run and is listed as not run, never
+  as pass.
+- Stock-side runs are re-run into proof/out/stock26 with today's loop.py (loop.py gained --loopw, --tq156, --r156,
+  --r157, all off by default; with them off a 2.5.4 run's pickle is byte-identical to the old loop.py's). Nothing
+  from stock254 or older is read.
+- 8.8: boot acceptance runs inside the suite (job bootacc); there is no task-1 boot directory for this image.
+- Mutants: all 126 controls of neg/apply.py ef6bcc0b (pinned as builder/out/inputs/neg_apply_ef6bcc0b.py): the 113 of
+  2.5.4, two of them re-anchored on the 2.6.0 lines with the same meaning (neg_imax_ignored: the scalar table maximum
+  inside the min(i_max, dlim) bound; neg_ffcap_on_total: the F(v) cap on the dlim local, which now also feeds the
+  freeze and the I bound, as the spec class's capped _dlim does), plus 13 R8 controls (neg_wop_floor, neg_wop_shift1,
+  neg_wop_shift3, neg_wop_flag_ignored_on, neg_wop_flag_ignored_off, neg_no_wop_reset, neg_no_wop_state_check,
+  neg_sat_nondirectional, neg_sat_out_inverted, neg_sat_last_in_freeze, neg_no_dlim_clamp, neg_no_eint_sat,
+  neg_eint_sat_wrong), each mirroring a spec26 negative control. Built by proof/build_neg.sh from the pinned
+  cave_41f4db1a sources into proof/out/neg26 (its plain build reproduces cave.bin 41f4db1a). Every mutant must be
+  caught at some level of the ladder (L1, L3, L4), except the listed equivalent neg_slot_no_sat. ticks.py's default
+  corpora include random26 from BUILD 0x0C (the six r8_props calibrations and cal_target_r8f), so L3 sees it.
+
+## S2 values restated for 0x0C
+
+- 8.1 L1 stack window: D = `stack_bytes_max_below_entry_sp` of bare cost.py on cave 41f4db1a, written to
+  proof/stack_window_26.json before any loop run (S3 below); the suite's bare_cost job must reproduce it. loopx.py's
+  stack watch uses the same D from BUILD 0x0C (it had 304 written in).
+- P0's firmware-image comparison reads firmware/images/test26_<cal>.bin (mk_image.py, the firmware's own image tool).
+- 8.6: A86 applies unchanged; inert bounds recomputed from consts.inert_release_bound_ms for 2.6.0 (frame intake is
+  unchanged, so they are expected unchanged; if they differ, the recomputed values apply and the difference is
+  reported).
+- 8.7: the 2.5.3 criteria C1-C5 and N1-N6 / N3K9 as written. They were tuned on r5: B_HOLD exists only for the r5
+  calibrations (r5's simulated hold oscillation x 1.1) and the N3 gain mutants re-derive r5's schedule. For
+  cal_target_r8f the target value B_HOLD[cal_target_r5] is used unchanged (not re-picked), and the N3 "kp at the
+  80 km/h knot x f" controls scale kpo_q16 at that knot by the same f (kp80max: kpo at its CAL_BOUNDS limit). Where
+  that no longer discriminates, the result is reported as an open criteria question for the owner, never loosened.
+- No rule is loosened. 8.1 (stock identity, stock frames) must hold byte for byte. The output rate limit is unchanged.
+
+## S3 (filled before any loop run)
+
+- 2.6.0 L1 window, fixed 2026-12-08 from cost.py on cave 41f4db1a (firmware/results26/cost26.json) before any suite
+  loop run: D = 300 bytes below entry SP 0xFFF8BF78, window 0xfff8be4c..0xfff8bf77 (seed entry: 88 bytes, L2 bound
+  0x80). File proof/stack_window_26.json.
+
+## Added after the partial run (2026-12-08, owner's change of plan; no rule changed)
+
+- The full suite on cal_target_r8f was stopped by the owner's decision (only the final, calibration-settled image gets
+  the full suite). What ran is listed in control/r8_merge/RESULTS.txt; what did not is listed there too.
+- neg_no_wop_state_check passed L1, L3 and L4 as written: unit.py's state_ok flip census did not flip wop_f. From BUILD
+  0x0C the census also flips every bit of wop_f (unit.py STATE_CHECKED); on cave 41f4db1a that sweep has 0 mismatches,
+  on the mutant 1364. This adds a check; it loosens nothing. The pinned review input wp6_review_260_392b97dd predates
+  it and is re-pinned for the final image.
+- suite.py makes proof/out/<image>/a86side/<drive>/ itself (a fresh image had none: the four sx_m1_* side runs of the
+  partial run wrote no side record, so 8.6 refuse/A86 is not evaluated for this image).
+
+# WP8 proof criteria, spec revision 2.5.4 (restated before the run, 2026-12-07)
+
+Written before any proof-suite run on the BUILD 0x0B images (the builder runs, test_build_m1.py and the two run_boot.sh
+runs had started; no proof-suite emulator run had). It supersedes the 2.5.3 restatement below only where it restates a
+rule; everything else in the 2.5.3 restatement stands as written, including R1-R3 and the lead amendments L3-L11,
+with the values below for 0x0B.
+
+## Q0 inputs and images
+
+- Spec 2.5.4: `EPS_SPEC_DIR=eps_angle/spec25`, consts.py sha256 090b46577d99b8b2d9a40f565af04b19d3905176b5b148eaa2ea9ef6f7d5efb5, BUILD_ID 0x0B
+  (research commit 82e68b0). The one behaviour change: tx_send's busy-0x6B2 hand-back (protocol 3.0, ERRATA
+  "Revision 2.5.4"). Calibration format and values unchanged.
+- Cave: builder/out/inputs/cave_a969dcac (copy of firmware/out/cave, cave.bin sha256 a969dcac79337b78...0c61b873b).
+- Builder: build_m1.py with `--cave-sha256` pinned and `--wp6-review builder/out/inputs/wp6_review_c25e6a37/review`
+  (firmware review, emu, gen as of the 2.5.4 firmware change; addresses.py c25e6a37; SHA256SUMS inside). One builder
+  change: checks 4.10a and 4.10e allow the main entry to read the halfword consts.TX_PEND[TX_HANDLE_FAST]
+  (0xFFF8A966), and only when the spec's BUILD_ID is 0x0B or later. Nothing else in the builder changed.
+- Images (TEST, built twice, from the builder directory and from a scratch directory, `diff -r` identical; the
+  calibration block is byte-identical to the 2.5.3 image of the same calibration):
+  - cal_target_r5 (primary): 802b4f42c62d807349de170c26e6c7a8c2e489103ca99b30779b14fb4f02e1c4
+  - cal_fd_r5 (secondary): 1528aa8b663144bc68a86bfb8b1bedae767fa2a6074144baf91b758cca758cfa
+- At most 3 emulator processes at once (this suite and any other emulator run together).
+
+## Q1 runs
+
+- As 2.5.3 R1 for cal_target_r5 (the full set), with: stock-side runs all re-run into proof/out/stock254 with today's
+  loop.py (loop.py changed for 2.5.4: `--refuse-mark`, and the spec's tx_send is now run after each refused call), so
+  nothing from stock253 or stock251 is reused; 8.8 boot acceptance read by path from builder/out/boot254_target_r5 and
+  builder/out/boot254_fd_r5; its log must name the image sha256.
+- Mutants: all 113 controls of neg/apply.py 0b9185b9 (pinned as builder/out/inputs/neg_apply_0b9185b9.py: the 101 of
+  2.5.3 plus 12 for the hand-back) built by proof/build_neg.sh from the pinned cave_a969dcac sources (its plain build
+  reproduces cave.bin a969dcac...) into proof/out/neg254; firmware/out/neg_* is not read. Every mutant must be caught
+  at some level of the ladder (L1, L3, L4), except the listed equivalent mutant neg_slot_no_sat.
+- cal_fd_r5: after cal_target_r5, as time allows; anything not run is listed as not run, never pass.
+
+## Q2 values restated for 0x0B
+
+- 8.1 L1 stack window: D = `stack_bytes_max_below_entry_sp` of bare cost.py on cave a969dcac, measured by the
+  suite's bare_cost job before any loop run, written to proof/stack_window_254.json and appended below as "Q3"
+  before any loop run. The evaluator refuses a window file for another cave.
+- 8.7: verify/closedloop87 pinned to builder/out/final254_A and cave a969dcac; same criteria as 2.5.3.
+- Inert bounds (8.6): recomputed from consts.inert_release_bound_ms for 2.5.4; the hand-back does not touch frame
+  intake, so they are expected unchanged; if they differ the recomputed values apply and the difference is reported.
+- No rule is loosened. The 2.5.4 cave's only new stock access is the read of 0xFFF8A966 after a refused
+  can_transmit(2); 8.1 (stock identity, stock frames) must hold byte for byte as in 2.5.3.
+
 # WP8 proof criteria, spec revision 2.5.3 (restated before the run, 2026-12-07)
 
 Written before any proof-suite run on the BUILD 0x0A images (the builder runs, test_build_m1.py and the two task-1
@@ -654,3 +781,293 @@ them.
   proof/build_neg.sh from the pinned cave_13896af9 sources (its plain build reproduces cave.bin 13896af9...) into
   proof/out/neg253/, and only those are run; firmware/out/neg_* is not read. run on cal_target_r5 only this round
   (lead); cal_fd_r5 later.
+
+## Lead amendments L3-L9 (2026-12-07, written AFTER seeing the first cal_target_r5 2.5.3 results)
+Each is a lead decision made after the results; the evaluator labels the checks it changes with the same tag.
+
+- L3 (8.9 test_torque_stop_free identity, stack): D stays 304 for cave frames. Inside a seed window (SEED_CALL
+  0x48B3A .. SEED_RET 0x48B3C) a stack byte A below the window that differs from stock is accepted only if
+  test[A] == stock[A+16] at the same monitor tick (the stock 0x4B734 chain runs 16 B deeper because the seed entry
+  pushes pr, mach, macl, r11), or if it is a later overwrite of such a byte by a store whose PC is stock code
+  (proven from the store PC in a passive copy of loop.py's write watch, proof/loopx.py --stackwatch; that run must
+  reproduce the proof run's ramhash and stack bytes exactly). Any other differing byte fails and is listed. Also
+  required: whole-run sp_min(test) >= sp_min(stock) - 16, and sp_min(test) > 0xFFF8B138. Why: the investigation
+  found 186/210 differing bytes equal stock[A+16], every store PC stock code, seed-window depth shifted +16 B; D is
+  not widened.
+- L4 (8.2 negative controls): main-hook mutants not caught at L1/L3 get L4 = unit.py --only24, as
+  firmware/neg/run_all.sh does (seed mutants keep seed_unit --n 2000). Why: restatement loss, not a new rule; the
+  2.5.1 restatement had dropped this level.
+- L5 (8.6 inert_repeat_ctr): the release bound is measured from the call that consumes the first injected frame
+  when that frame is good by the spec (a counter change from the last logged frame); otherwise from t_bad as before.
+  Why: repeat_ctr's first injected frame (ctr 7 after 0xC) is a valid frame, so staleness only starts on the next
+  one; measuring from t_bad charged the cave one valid frame period.
+- L6 (8.5, levels where stock itself resets; at 2.5.3 on 279 only 220 %): the test image run with --free-cave must
+  be identical to stock in every log row, and the timed test run must reset no earlier than stock's reset tick minus
+  ceil(cave cycle share in ticks) (sum of cave main and seed cycles in the timed run / cycles per 4 ms tick). The
+  numbers are reported. Why: the old "same ticks" check asks the timed image to absorb its own cycles; the free-cave
+  identity isolates function from timing and the reset-tick bound isolates timing.
+- L7 (8.1): a drive with no state-6 entry (29a) makes the L1 stack check "not applicable", not fail. Timing
+  differences are judged with the --free-cave identity: test_free must equal stock in every monitor row on every
+  drive. The noise-reference columns stay as information only. Why: the noise images delay only the main-hook path
+  (from state 6) and do not model the seed hook, which runs from boot.
+- L8 (8.9 seeds): seed_torque_mix and seed_sparse become positive seed scenarios checked against the spec (the seed
+  is written on the tick the spec seeds, 0 seed spec mismatch). Two new negative-seed scenarios that do hold under
+  2.5.3 must both give no seed: seed_torque_rx (a logged torque frame actually received every 4th frame, every
+  frame alone in its tick) and seed_gap_pre (no 0x243 for 50 ms, 12+ ticks, ending at stop_go_125's seed call).
+  Both run through proof/loopx.py. Why: in the old two the torque frame was lost to mailbox overrun (torque_mix) or
+  the 9-tick gaps did not cover the seed tick (sparse), so the spec itself seeds there.
+- L9 (8.3/8.4/8.6 speed_silence): the two speed_silence runs use speed_silence_long, the variant renamed in harness
+  revision 2.4 (loop.py SPD_WIN; the 0.5 s speed_silence was dropped). Recorded as the renamed variant, not a new
+  scenario.
+- Implementation notes (2026-12-07, after the L3-L9 re-runs): L6 is applied as written: at 220 % the pass
+  condition is the free-cave identity and the reset-tick bound only; wdt_fired_both and the two sp_min checks of
+  the level are listed as information (the timed 220 % run's sp_min is 116 B deeper than stock's, 0xFFF8BCB4 vs
+  0xFFF8BD28, same PC 0x3D6CE; the free-cave run's equals stock's). L8 seed_torque_rx keeps the torque-every-4th
+  pattern to the end of the run: a first run that stopped it at go + 1 s seeded 20 ms after the pattern ended,
+  while the seed was still permitted (kept as p3/279/seed_torque_rx_to_go1.pkl.prev). seed_gap_pre is run as
+  written; its result is reported as found.
+- L10 (8.9 seed_gap_pre; lead, 2026-12-07, written AFTER seeing the L8 result): the L8 premise for this scenario
+  was wrong; 2.5.3 delays a seed across a gap, it does not reset the K-frame count. Restated: no seed on any tick
+  while frames are stale (frame age > SEED_FRESH_TICKS calls since the last 0x243 frame), and the first seed after
+  the gap is on the spec's seed tick with 0 seed spec mismatch. Reported as information: how many of the
+  SEED_K_FRAMES frames counted for that seed predate the gap (question for the spec owner in golden_gaps_253.md).
+  Why: the run showed the spec's reason stale_frames on the would-be tick and a seed two ticks later, after one
+  new frame, with the cave agreeing (0 mismatch).
+- L11 (8.5 at 220 %; lead, 2026-12-07, written AFTER seeing the L6 result): under L6 the stack stays a required
+  check in this form: sp_min of the timed test run above the 0xFFF8B138 limit by at least 1024 B, and the free-cave
+  run's sp_min equal to stock's. The margin is reported. Why: the timed run is 116 B deeper than stock (different
+  interrupt interleaving after its own timing), so "not deeper than stock" is the wrong comparison there, but a
+  hard margin to the limit still has to hold.
+
+- Q3 (2.5.4 L1 window, fixed 2026-12-08 00:00:53 from the suite's bare cost.py on cave a969dcac before any loop run): D = 304 bytes below entry SP 0xFFF8BF78, window 0xfff8be48..0xfff8bf77 (seed entry: 88 bytes, L2 bound 0x80). File proof/stack_window_254.json.
+
+## Amendment A86 (8.6 refuse; 2026-12-08, accepted by the owner, written AFTER the failing run)
+
+This amendment was written after seeing the failing 2.5.4 result and is recorded as such: on image 802b4f42c62d...
+(BUILD 0x0B, cal_target_r5), drive 279, the refuse run differed from m1_good on 1 of 12694 rows (t = 42.8402 s,
+0x5038 25 against 24) under the rule below. The diagnosis it rests on is in
+criteria_254_amendment_8.6_ADOPTED.md (formerly ..._PROPOSED.md; the proposal text is unchanged, a status header was added) and
+proof/diag254_86.py. The owner accepted it on 2026-12-08. It applies to 8.6 refuse only; every other 8.6 scenario
+and every other proof is unchanged.
+
+History, the rule this replaces (2.3 table, kept by the 2.5.1 restatement): "refuse | m1_good of this image |
+0x5038 equal on every tick". The evaluator still computes and reports it per drive as `literal_rule_2.3(history)`,
+but it no longer decides the scenario.
+
+Restated rule. The refuse scenario on a drive passes when all of these hold:
+
+- (a) Free-cave identity: with `--free-cave` (the cave costs no cycles), the refuse run equals the m1_good run on
+  0x5038 on every tick (same row count; both runs flagged free_cave and m1 refuse / good).
+- (b) Zero mismatches: in the timed refuse run, 0 spec mismatches, no stray writes and no 0x6B2 counter jumps on the
+  wire (analyze21.refuse).
+- (c) Every difference traced: in the timed run, every tick where 0x5038 or the slot differs from m1_good is a cave
+  call (a 0x5038 difference on a tick with no call fails) whose cave-read input snapshot (the 36 stock words) differs
+  from m1_good's at the same call, and the spec, started from either run's state block at that call's entry and fed
+  either run's snapshot, gives the refuse run's slot from the refuse reads and the good run's slot from the good reads
+  (all four combinations).
+- (d) Control state reconverges within 2 calls: the control part of the state block is every byte except ctr_fast,
+  ctr_slow, tx_fast, tx_slow, page_ix and tx_pending. After a differing read at call i it may differ after call i's
+  fw_tick and at the entry of call i+1, and it must be equal again after call i+1's fw_tick and at the entry of call
+  i+2, unless call i+1 itself read a differing input (then the window runs from i+1). Any other difference fails, and
+  so does a differing read at one of the last two calls of the run (reconvergence not observable).
+- (e) Stated in the result: the scenario JSON lists every differing tick with the words read differently (refuse,
+  good), both slots, both 0x5038 values and the size of the 0x5038 difference (`A86_e_differing_ticks`).
+
+Runs (suite.py, on every drive with a refuse run: 279 and cx5_0): `m1_refuse_free` and `m1_good_free` (loop.py
+`--free-cave`), and `sx_m1_refuse` / `sx_m1_good`, the timed pair re-run through proof/loopx.py `--specside`, which
+records the spec's state block before and after each fw_tick. The evaluator uses the side records only if the re-run
+reproduces the proof run exactly (log, TX, mismatch count, and every call's tick, inputs and slot) and every side record
+carries the call's inputs; otherwise (c) and (d) fail. The four runs are runs of the image under test and sit in
+p3/<drive>/, so P0, 8.4 and 8.9 also sweep them; the side records sit in a86side/<drive>/ and the negative-control
+runs (another image) in neg86/runs/, outside p3/.
+
+Negative controls (each must fail; any one that does not, or is not run, fails 8.6):
+- Emulated, proof/neg86.py `neg_a86_hb_ref_m16`: a deliberately wrong cave/spec pair whose busy-0x6B2 hand-back also
+  steps the latched reference ref_m16 by +1 (1/16 deg), so a refusal really does change control. The mutant cave is
+  built by build_neg.sh from the pinned sources; its TEST image is this image with the cave bytes replaced and
+  re-sealed (neg86.py image; the builder refuses the mutant at its 4.19 Capstone check, and is not relaxed for a
+  control). Runs on 279: the free-cave pair, the timed pair with `--specside`, all against the mutant spec class, and
+  the mutant cave timed refuse run against the true spec. Required: (a), (c), (d) and the whole rule fail on the pair;
+  (b) fails on the true-spec run.
+- From this image's own 279 run files, one per part: (a) one free-cave 0x5038 row changed by one count; (b) one spec
+  mismatch; (c) one 0x5038 row changed by one count on a call whose reads are equal (the literal rule's own case); (c)
+  a differing read with a slot the spec cannot give from it; (d) a control field (i_q16) different for 4 calls with
+  equal reads.
+- (e) is a reporting requirement and has no control of its own.
+
+## Amendment X1 (fast emulator; 2026-12-08, owner approved: a faster emulator is allowed if its output is shown identical)
+
+Adds an option; changes no proof's pass conditions. The canonical emulator (firmware/emu, run in place, with
+sh2a-eps-emu-angle/sh2a_emu) stays the default. `suite.py --emu fast` (or `run_all.sh CAL --emu fast`) runs the
+emulator jobs on eps_angle/emu_fast instead: emu_fast/emu is firmware/emu with two edits applied by
+emu_fast/apply_harness.py, and emu_fast/sh2a_emu is the C core and peripheral model with the speed changes listed in
+emu_fast/README.txt. Rules (proof/xcheck.py; evaluate.py proof `X1-fast-emulator-crosscheck`):
+
+- Before any job: emu_fast/emu must equal canonical firmware/emu plus the listed edits (apply_harness.py --check),
+  and libsh2a must be the library named by its build manifest, built from the C sources now on disk. The build id
+  (sha256 over the library, its manifest, every emulator and harness source and the canonical harness and emulator
+  sources) is written into every job's .rc.json (`emu`) and into <image>/emulator.json.
+- After the jobs, a fixed cross-check set is run again on the canonical emulator into <image>/xcheck/<job>/canon/
+  and every output file is compared byte for byte with the suite's own output of that job when the fast build made
+  it, otherwise (output already present, or made by another emulator) with a fast re-run in <image>/xcheck/<job>/fast/
+  (text files after replacing the run's own output paths by a token; .npz array by array; .rc.json metadata is not
+  an output). The set: one job per
+  run type (stock frames, steering, inert, refuse, refuse side record, stress, fault injection, stackwatch, seed,
+  mutant-cave image, census, bare core, mutant) and per drive, then more in an order fixed by the image sha256 until at
+  least 10 % of the image's whole-firmware jobs are in it.
+- Any difference fails the whole run: suite.py exits non-zero, and the evaluator's X1 proof is `fail` (so no stamp).
+  X1 also fails if a fast-made output carries a build id other than the cross-checked one, or the 10 % is not met.
+  Its negative control: a copy of a cross-checked output with one byte changed must be reported DIFFERENT by the
+  comparator.
+- An image whose outputs were all made by the canonical emulator (every image before X1) has no X1 proof and is
+  evaluated exactly as before.
+
+## Amendment M2 (8.2 mutant cache; 2026-12-08, owner approved sharing mutant controls per code build)
+
+Restates how 8.2 mutant verdicts are cached and when an image may use a shared one. The ladder (L1, L3, L4), the
+mutant set and the pass rule (every mutant caught, except the listed equivalent neg_slot_no_sat) are unchanged.
+
+- Key: a mutant verdict is stored under sha256 of the mutant cave.bin, of every file in the spec directory, of every
+  harness .py of the directory that runs it, of the ladder (L1/L3/L4 argv, suite.L3) and of the emulator version
+  (proof/negcov.py). The components are written into the verdict (`key_components`). A verdict is used only if its
+  components equal the ones recomputed at evaluation.
+- Coverage condition: an image may use the shared verdicts only if (a) its extracted cave equals the plain build the
+  mutants were made from (NEG_DIR/_plain/cave.bin) and (b) every cave PC executed by its own p3 runs (cave_cov) was
+  executed by the shared ladder's L1 and L3 corpora on that plain build (job negcov_plain). Otherwise every mutant
+  whose code differs from the plain build in a function containing an uncovered PC (functions compared by symbol
+  and bytes; a PC outside every function, or an image cave that is not the plain build, makes every mutant
+  affected) is run per image at level LC: ticks.py's calibration-drawn random corpora (random, random22, random24) with the calibration
+  tables replaced by the image's own calibration block (proof/ticks_imgcal.py). LC results are reported per image
+  (<image>/negcal/) and an affected mutant without an LC result counts as not run.
+- neg_slot_no_sat: its equivalence was argued on the default calibration. It is run at level LC under every image's
+  calibration and the result is reported per image; if LC catches it there, it counts as caught on that image.
+- The A86 negative control (neg86) stays per image, as before.
+- Verdicts under the earlier key (mutant cave + consts.py) cannot be shown to match this key (the spec, harness and
+  emulator were not recorded), so they are not migrated. Images evaluated before M2 keep their evaluation; their 8.2
+  record says the mutants are on the legacy key. The mutant set must be rerun under M2 at the next final-image proof.
+
+## Amendment N6W (8.7 C5 negative control; 2026-12-08, accepted by the owner: "Accept stricter test", written AFTER the failing run)
+
+This amendment was written after seeing the failing 2.6.1 result and is recorded as such: on image 7a4dce3f74c9...
+(BUILD 0x0C, CAL_VERSION 8, cal_target_r8k), C1-C5 passed and N1, N2, N3K9, N4pp and N5 failed as required, but N6
+did not fail C5 (peak 458.2 deg, under the 480 deg bound), so 8.7 failed on its negative controls. The rationale, the
+runs and the effect on build 11 are in criteria_261_amendment_N6W_ADOPTED.md (formerly ..._PROPOSED.md; the proposal
+text is unchanged, a status header was added). The owner accepted it on 2026-12-08 (DECISIONS.md 2026-12-08, "owner,
+on the three failing proofs of the build 12 r8k image": "Accept stricter test"). It changes 8.7's C5 negative control
+only; C1-C5, N1-N5, N3K9, N4pp and every other proof are unchanged.
+
+History, the control this replaces (8.7 WP N): "N6 (C5, added by WP N): v2_nom with k and ka x 1/50 (n2_lock's
+softness construction), 800 deg at 500 deg/s, 1.5 m/s" on the unmodified image. It relied on the image itself
+overshooting the softened plant, so it measured the calibration (r5 drove it to 556.6 deg, r8k stops at 458.2 deg),
+not C5's ability to fail.
+
+Restated control. N6W (C5): N6's manoeuvre and plant unchanged (v2_nom, 1.5 m/s, k and ka x 1/50, 800 deg at
+500 deg/s, held 6 s), on the image's own calibration with lock_a, cap_a and taper_zero_a moved out to 600 deg and
+clamp_row scaled by 600/470 (rounded down), serialised with validate_cal off and run on the pinned
+neg_old_lock_bounds mutant of the image's cave (lock bounds to 102399 A, 640 deg). It must fail C5 (peak |wheel
+angle| > 480 deg). Spec mismatches on it are expected (mutant cave, as N3K9 and N4pp) and are not judged. 8.7 passes
+only if C1-C5 pass and each of N1, N2, N3K9, N4pp, N5 and N6W fails its criterion (exactly these six; a control that
+is missing, errors, or does not fail fails 8.7).
+
+Runs and evaluation (2.6.1 profile, verify/closedloop87_261): N6W is the job nc "N6W", variant lockwide600, in
+run87.py's standard group neg, beside N6. eval87.py judges N6W in place of N6. N6 stays in the group, unchanged, and is
+reported as `N6_as_written_information_only`: information only, clearly labelled, never judged, whatever its outcome.
+The opt-in group prop_n6w (the proposal's runs) is kept as history and is never read by the verdict.
+verify/closedloop87_261/test_eval87.py checks on synthetic run files that an evaluation where N6W does not fail (or is
+missing, or errors) gives 8.7 fail, and that N6 never enters the verdict.
+
+Build 11 (image 802b4f42c62d..., spec 2.5.4, cal_target_r5): its stored 8.7 pass stands and is not rewritten. Its N6
+failed as required (556.6 deg), and N6W also fails on r5 (668.4 deg; the proposal's section 6, run on a scratch copy of
+the 2.5.4 harness with outputs in a scratchpad, nothing written to verify/closedloop87/ or proof/out/802b4f42.../), so
+the pass holds under either control. The build 11 harness verify/closedloop87 is left unchanged (it still judges N6)
+so its stored results stay reproducible; N6W applies to the 2.6.1 profile and every later profile.
+
+## Amendment A86K2 (8.6 refuse, build-12 profile; 2026-12-08, adopted by the owner: "Yes to both", written AFTER the failing run)
+
+This amendment was written after seeing failing results and is recorded as such: on the 2.6.1 image 7a4dce3f74c9...
+(BUILD 0x0C, cal_target_r8k) part (d) of A86 failed on drive 279, and on the 2.6.2 TEST image 1ac0fc68... (smoke runs,
+not a suite run) part (d) failed on 279 and cx5_0 and part (c) failed on cx5_0 (calls 682-688, slot 1-6 counts,
+0x5038 1-2 counts). The cause is the 12-tap w_op FIR: a motor-speed read that differs between the refuse and the good
+run stays in the filter's history for 11 more calls by design, so the control state, and through it the slot, may
+differ for that long. The study is control/wopf_2026-12-08 sections 4.1-4.5; the proposal it grew from is
+criteria_262_amendment_A86K_PROPOSED.md (unchanged, kept as history); the rationale, the negative controls, the
+positive results and the effect on build 11 are in criteria_263_amendment_A86K2_ADOPTED.md. The owner adopted it on
+2026-12-08 (DECISIONS.md 2026-12-08, owner, asked "Do you adopt the extended refused-messages rule (a command
+difference allowed only when reproduced from the differing sensor reading, within 12 steps, with nothing written by
+the refusal path) ...?": "Yes to both"). The adoption covers exactly the parts below and nothing weaker.
+
+Scope: 8.6 refuse on the build-12 profile (spec 2.6.3 and later). Parts (c) and (d) of A86 are replaced by (cK) and
+(dK); parts (a), (b) and (e), the runs, the reproduction and alignment preconditions and the A86 negative controls are
+unchanged. Every other 8.6 scenario and every other proof is unchanged. Build 11 (image 802b4f42c62d..., spec 2.5.4)
+keeps A86 as proven; its stored result is not rewritten.
+
+History, the parts this replaces: A86 (c) "every tick where 0x5038 or the slot differs ... is a cave call whose
+cave-read input snapshot differs from m1_good's at the same call, and the spec ... gives ... (all four
+combinations)", and A86 (d) "control state reconverges within 2 calls".
+
+Restated parts, K = 12 (the number of taps of the w_op FIR). The control part of the state block is as in A86 (d):
+every byte except ctr_fast, ctr_slow, tx_fast, tx_slow, page_ix and tx_pending.
+
+- (dK1) Nothing between calls writes the control part: in each run (refuse and good) the entry block of call j+1 equals
+  the block after call j's fw_tick on every control byte. The refusal path runs between calls.
+- (dK2) Finite horizon: after a differing cave-read input at call i the control part may differ through the entry of
+  call i+K-1 and must be equal at the entry of call i+K (the block after the last call counts as the entry of call n).
+  A later differing read restarts the window. A differing read in the last K calls of a run fails (reconvergence not
+  observable).
+- (dK3) d_pre and id_flags are left out of (dK2) only if, on every call of both runs, a different entry value of each
+  (one bit flipped, cycling over bits 0, 4, 9, 13, 18, 26) changes nothing in the post control part (the field itself
+  aside) or the slot. If either is live on any call, both are counted in (dK2).
+- (cK) A slot or 0x5038 difference only inside a window, and from the spec: every tick where 0x5038 or the slot
+  differs from m1_good is a cave call (a 0x5038 difference on a tick with no call fails) with a differing cave-read
+  input at that call or at one of the K-1 calls before it; on it the spec, started from each run's own entry state
+  and fed that run's own reads, gives that run's slot; both runs equal the spec on every call (0 spec mismatches in
+  the timed refuse run, as (b), and in the timed good run); and (dK1) holds. Any difference outside a window fails.
+  No magnitude allowance: the sizes of the differences are reported (largest slot and 0x5038 difference, largest
+  distance from the read), not judged.
+
+8.6 refuse passes on a drive when (a), (b), (cK), (dK1), (dK2), (dK3) hold and (e) is reported.
+
+Negative controls (each must fail; any one that does not, or is not run, fails 8.6), all from this image's own 279
+files unless stated:
+- The A86 controls, kept: the emulated neg86 pair (neg_a86_hb_ref_m16; the pair must fail (a), (cK), (dK) and the
+  rule, and the mutant cave against the true spec must fail (b)); (a) one free-cave 0x5038 row changed; (b) one spec
+  mismatch; one 0x5038 row changed by one count on a call whose reads are equal and that lies outside every window
+  (cK); a differing read with a slot the spec cannot give from it (cK); i_q16 different for 4 calls with equal reads
+  (dK).
+- Added for A86K2: a slot and 0x5038 difference 40+ calls from any differing read (cK, outside every window); a slot
+  difference inside a window that the spec does not give (cK); one spec mismatch in the good run (cK, both runs equal
+  to the spec); the refusal path writing the FIR history (wop_h0 + 1 between calls after every differing read,
+  forgotten within K: dK1); the 13-tap FIR (negative_controls.Wop13Tap, K stays 12: dK2); the 2.6.1 IIR on a spike
+  pair (MOTOR_W + 1500 on 5 steering calls; infinite memory: dK2); i_q16 flipped between two calls far from any read
+  (dK1, dK2); d_pre made live (dK3); A86's synthetic i_q16 control on the side records (dK2). The replay-based
+  controls run the spec on the recorded entry blocks and reads; they are spec-level, not emulated mutants.
+
+Evaluation: proof/evaluate.py p86 with proof/a86k2.py (parts cK, dK and the added controls) when suite.PROFILE is the
+build-12 one; the build 11 profile is untouched. proof/test_a86k2.py checks on the image's files (and skips if none are
+given) that every control makes 8.6 fail and that the rule passes the true runs it was adopted on.
+
+## Amendment N5M (8.7 C4 negative control; 2026-12-09, accepted by the owner: "yes", written AFTER the failing run)
+
+This amendment was written after seeing the failing 2.6.4 result and is recorded as such: on image c61a26eb52c1...
+(BUILD 0x0C, CAL_VERSION 8, cal_target_r8q), C1-C5 passed and N1, N2, N3K9, N4pp and N6W failed as required, but N5
+did not fail C4 (fault 14 latched by the 2.6.4 slew monitor, SLOT never moved, 0 violations), so 8.7 failed on its
+negative controls. The rationale, the runs and the check of every other adopted control are in
+criteria_264_amendment_N5M_ADOPTED.md (formerly ..._PROPOSED.md; the proposal text is unchanged, a status header was
+added). The owner accepted it on 2026-12-09 (DECISIONS.md 2026-12-09, "owner, on the proof of the 2.6.4 r8q image":
+"yes"). It changes 8.7's C4 negative control on revision 2.6.4 only; C1-C5, N1, N2, N3K9, N4pp, N6W and every other
+proof are unchanged, and stored proofs of earlier revisions stand with their own harnesses.
+
+History, the control this replaces: "N5 (C4)": a 5 deg step at 22.5 m/s on plant v2_nom, on the pinned mutant
+neg_no_rate_limit (the law's rate limiter removed), which must fail C4. Since 2.6.4 the slew monitor refuses that
+mutant's first unlimited value before it reaches SLOT, so the run can no longer show C4 a violation.
+
+**N5M (C4).** N5's manoeuvre and plant, unchanged, on one mutant cave with the law's rate limiter removed AND the slew
+monitor disabled (proof/neg_n5m.py: the two pinned edits of neg_no_rate_limit and neg_slew_mon_off combined, built
+outside the pinned 159). Exactly one such run (run87 group prop_n5m, nc "PN5M", variant no_rate_limit_mon_off). It must
+fail C4 with at least one violation of kind "rate"; a fail with another kind alone does not count. The unmodified image
+on the same manoeuvre (PN5M+) is run beside it as the positive control. N5M replaces N5 in "every negative control
+fails its criterion"; the judged set on 2.6.4 is {N1, N2, N3K9, N4pp, N5M, N6W}. N5 as written still runs in group neg
+and is reported as information only.
+
+Evaluation: verify/closedloop87_264/eval87.py with ADOPTED_PROPOSALS = frozenset({"N5M"}); test_eval87.py checks that
+an N5M that does not fail, fails with another kind only, or is missing makes 8.7 fail.

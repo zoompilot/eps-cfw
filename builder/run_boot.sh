@@ -11,10 +11,10 @@
 # usage: run_boot.sh TEST_IMAGE CAVE_DIR OUTDIR [CAL]   (CAL: the calibration in the image, default cal_first_drive)
 #            (CAVE_DIR holds cave.elf; cave.dis is made from it in OUTDIR)
 set -uo pipefail
-export EPS_SPEC_DIR=${EPS_SPEC_DIR:?set EPS_SPEC_DIR (eps_angle/spec25)}
+export EPS_SPEC_DIR=${EPS_SPEC_DIR:?set EPS_SPEC_DIR (spec29)}
 export PYTHONDONTWRITEBYTECODE=1
 IMG=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); CAVE=$(cd "$2" && pwd); mkdir -p "$3"; O=$(cd "$3" && pwd)
-HERE=$(cd "$(dirname "$0")" && pwd); EA=$(dirname "$HERE"); FWE=$EA/firmware/emu
+HERE=$(cd "$(dirname "$0")" && pwd); EA=$(dirname "$HERE"); FWE=${BOOT_FWE:-$EA/firmware/emu}   # revision 2.8: the suite sets BOOT_FWE to its harness
 STOCK=${EPS_STOCK_IMAGE:?set EPS_STOCK_IMAGE}   # your own backup; also EPS_STOCK_SRAM, EPS_STOCK_EEPROM, SH2A_EMU
 CAL=${4:-cal_first_drive}
 SEG=${EPS_DRIVES_DIR:?set EPS_DRIVES_DIR}/279.pkl

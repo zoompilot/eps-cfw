@@ -1,0 +1,12 @@
+{
+ "cave_sha256": "f4a8a6fa611829782abcdda539e9a0df8e7c51b96190a022ce56d6752ef44c35",
+ "depth": 372,
+ "seed_depth": 88,
+ "entry_sp": "0xfff8bf78",
+ "window": [
+  "0xfff8be04",
+  "0xfff8bf77"
+ ],
+ "source": "control/rev27_trial_2026-12-10/results/c31_cost.json (cost.py on the trial firmware/out/cave = builder/out/inputs/cave_f4a8a6fa, revision 2.9; the suite's bare_cost must reproduce it). proof/criteria_29 U2 (proposed 2026-12-11)",
+ "time": "2026-12-11"
+}

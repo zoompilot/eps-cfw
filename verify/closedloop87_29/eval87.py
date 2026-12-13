@@ -8,7 +8,11 @@ WP8 proof 8.7 evaluator: applies proof/criteria.md "8.7 closed loop, 2.5.3" (wit
 image (verify/closedloop87/out/<image sha256>/*.jsonl). The expected run list is re-enumerated from run87.jobs, so a
 missing run is reported, never skipped. Writes out/<sha>/eval87.json and prints a summary.
 
-usage: EPS_SPEC_DIR=<eps_angle/spec25> python3 eval87.py CAL
+usage: EPS_SPEC_DIR=<spec29> python3 eval87.py CAL   (revision 2.9 copy of closedloop87_28, criteria_29 U1)
+
+Amendment N6W (criteria.md, adopted 2026-12-08, owner: "Accept stricter test"): the C5 negative control in the verdict
+is N6W (run87 group neg, nc "N6W"), in place of N6. N6 as written is reported under "N6_as_written_information_only"
+and never enters the verdict, whatever its outcome.
 """
 import json
 import os
@@ -21,6 +25,20 @@ import run87 as RN  # noqa: E402
 
 L, C = RN.L, RN.C
 SUP = set(L.SUPPORTED)
+
+
+# the negative controls in the verdict (criteria K7, K9; amendment N6W 2026-12-08: N6W in place of N6)
+JUDGED_CONTROLS = {"N1", "N2", "N3K9", "N4pp", "N5", "N6W"}
+# Amendments to the control set, one name each, switched on only after the owner adopts them in criteria.md. With the
+# set empty the verdict is the one before any of them. "N5M" (criteria.md amendment N5M, adopted by the owner
+# 2026-12-09; proof/criteria_264_amendment_N5M_ADOPTED.md): the C4 control is PN5M (run87 group prop_n5m, the rate
+# limiter removed AND the slew monitor off) in place of N5, and N5 as written is reported as information only.
+ADOPTED_PROPOSALS = frozenset({"N5M"})
+
+
+def judged_controls(adopted=None):
+  adopted = ADOPTED_PROPOSALS if adopted is None else adopted
+  return (JUDGED_CONTROLS - {"N5"}) | {"N5M"} if "N5M" in adopted else set(JUDGED_CONTROLS)
 
 
 def key(j):
@@ -221,8 +239,31 @@ def evaluate(cal):
     sup_nc[nm] = {"criterion": crit_, "runs": len(rs), "result": "fail" if any(f) else "pass", "detail": f[:12],
                   "note": "superseded (K7: N3 -> N3pp, N4 -> N4pp; K9: N3pp -> N3K9); reported, not in the verdict"}
   res["superseded_controls"] = sup_nc
-  put("N5", "C4", by.get("N5"), lambda r: c4_run(r))
-  put("N6", "C5", by.get("N6"), lambda r: (not r.get("error") and r["peak_abs_deg"] > 480.0) and f"peak {r['peak_abs_deg']:.1f} deg")
+  if "N5M" in ADOPTED_PROPOSALS:
+    # amendment N5M (when adopted): the C4 control is exactly one run of prop_n5m's PN5M job, and it must fail C4 with
+    # output-rate violations (kind "rate"), not with another kind alone
+    pn = [r for r in load(d, "prop_n5m").values() if r["job"].get("nc") == "PN5M"
+          and r["job"].get("variant") == "no_rate_limit_mon_off"]
+    put("N5M", "C4", pn if len(pn) == 1 else None, lambda r: "rate" in r.get("viol_kinds", []) and c4_run(r))
+    n5 = by.get("N5", [])
+    res["N5_as_written_information_only"] = {
+      "criterion": "C4", "runs": len(n5), "result": ("fail" if any(c4_run(r) for r in n5) else "pass") if n5 else "not run",
+      "fault_max": [r.get("fault_max") for r in n5], "max_abs_slot": [r.get("max_abs_slot") for r in n5],
+      "note": "defeated by the 2.6.4 slew monitor (fault 14 latched, SLOT never moved); superseded by N5M; reported, "
+              "NOT judged, not in the verdict"}
+  else:
+    put("N5", "C4", by.get("N5"), lambda r: c4_run(r))
+  # amendment N6W (adopted 2026-12-08): the C5 control is N6W, exactly one run of the neg group's N6W job
+  def c5_failed(r):
+    return (not r.get("error") and r["peak_abs_deg"] > 480.0) and f"peak {r['peak_abs_deg']:.1f} deg"
+  n6w = by.get("N6W")
+  put("N6W", "C5", n6w if n6w and len(n6w) == 1 and n6w[0]["job"].get("variant") == "lockwide600" else None, c5_failed)
+  # N6 as written: information only (superseded by N6W), never part of the verdict
+  n6 = by.get("N6", [])
+  res["N6_as_written_information_only"] = {
+    "criterion": "C5", "runs": len(n6), "result": ("fail" if any(c5_failed(r) for r in n6) else "pass") if n6 else "not run",
+    "peak_abs_deg": [r.get("peak_abs_deg") for r in n6],
+    "note": "superseded by N6W (criteria.md amendment N6W, 2026-12-08); reported, NOT judged, not in the verdict"}
   aw = by.get("N3_as_written", [])
   res["N3_as_written"] = {"note": "kp80 x4 is outside CAL_BOUNDS (criteria K3)",
                           "outcome": aw[0].get("error") if aw else "not run"}
@@ -240,7 +281,9 @@ def evaluate(cal):
                    "end_mean": r.get("end_mean"), "peak_abs_deg": r.get("peak_abs_deg"), "left": r.get("left_steering"),
                    "fault": r.get("fault_max"), "error": r.get("error")}
   res["posthoc_K6_information_only"] = info
-  nc_ok = all(v.get("result") == "fail" for v in nc.values()) and len(nc) == 6
+  nc_ok = all(v.get("result") == "fail" for v in nc.values()) and set(nc) == judged_controls()
+  if ADOPTED_PROPOSALS:
+    res["adopted_proposals"] = sorted(ADOPTED_PROPOSALS)
   crit = all(res[c]["result"] == "pass" for c in ("C1", "C2", "C3", "C4", "C5"))
   res["negative_controls_ok"] = nc_ok
   res["criteria_result"] = "pass" if crit else "fail"
@@ -261,6 +304,8 @@ def main():
     print(f"  {c}: {x['result']} runs {x['runs']} missing {x['missing']} failing {x['n_failing']}")
   for k, v in r["negative_controls"].items():
     print(f"  {k} ({v['criterion']}): {v['result']}")
+  n6 = r["N6_as_written_information_only"]
+  print(f"  (N6 as written, information only, not judged: {n6['result']} {n6['peak_abs_deg']})")
 
 
 if __name__ == "__main__":

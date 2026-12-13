@@ -8,7 +8,7 @@ See the LICENSE.md file in the root directory for more details.
 WP7 part C: negative controls for build_m1.py, plus one positive build and the determinism check.
 
   python3 -I test_build_m1.py [-v]        (env WP7_CAVE_DIR overrides the cave snapshot; default ../firmware/out/cave)
-  pytest -n 10 test_build_m1.py           (EPS_SPEC_DIR = eps_angle/spec25)
+  pytest -n 10 test_build_m1.py           (EPS_SPEC_DIR = spec29)
 
 Every negative control asserts the exact check id that refuses, and that no image file was written. Mutated stock
 images and caves live under out/tests/ (git-ignored). A mutated stock image is a different image, so those tests pin
@@ -16,6 +16,7 @@ build_m1.STOCK_SHA256 to its hash for the duration of the test: that isolates th
 """
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -28,9 +29,20 @@ sys.path.insert(0, HERE)
 import build_m1 as B  # noqa: E402
 
 CAVE = os.environ.get("WP7_CAVE_DIR", os.path.join(os.path.dirname(HERE), "firmware", "out", "cave"))   # firmware/build.sh
-SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(B.EA, "spec25"))
+SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(B.EA, "spec29"))
 TMP = os.path.join(HERE, "out", "tests")
 CAL = "cal_first_drive"
+# revision 2.8 (proof/criteria_28.md): the only calibration confirmed for the 2.8 block is cal_target_r9b; the 2.5 / 2.6
+# calibrations these tests use fail the 2.8 car rules (fields they never pinned), so under a 2.8 spec the tests that need
+# a confirmed calibration use r9b. Every other spec runs exactly the tests as before.
+_CT = open(os.path.join(SPEC, "consts.py")).read()
+R28 = (re.search(r"^BUILD_ID = 0x1[01]\b", _CT, re.M) is not None and re.search(r"^CAL_VERSION = 12\b", _CT, re.M) is not None
+       and re.search(r"^R_TRACK_FAULT = 15\b", _CT, re.M) is not None)
+CONF = "cal_target_r9b" if R28 else "cal_fd_r5"      # a confirmed calibration of this spec
+# a car build runs every check, so a for-car refusal is reached only with the optional inputs (README "Inputs"); without
+# them those tests, and the all-PASS check of the positive build, are skipped
+FULL_INPUTS = bool(B.DEF_LISTING and B.DEF_FIXCHK and B.DEF_CAPSTONE)
+needs_full = unittest.skipUnless(FULL_INPUTS, "needs EPS_LISTING, EPS_FIX_CHECKSUMS and EPS_CAPSTONE_PY")
 
 
 def quiet(*_a, **_k):
@@ -253,16 +265,38 @@ class Negative(Base):
       self.refuse("5.5", self.argv())
 
   # 8 ----------------------------------------------------------------------------------------------------------------
+  @needs_full
   def test_08_for_car_with_refused_calibration(self):
     msg = self.refuse("5.2", self.argv(mode="--for-car"))
     self.assertIn("for_car=True", msg)
 
+  @needs_full
   def test_08a_for_car_confirmed_cal_without_stamp(self):
     # task 5: cal_fd_r5 passes serialise_cal(for_car=True) and 5.9 (confirmed literally); with no proof stamp and no
     # owner decision file the car gate refuses, and no image is written
-    msg = self.refuse("car", self.argv(cal="cal_fd_r5", mode="--for-car"))
+    msg = self.refuse("car", self.argv(cal=CONF, mode="--for-car"))
     self.assertIn("proof stamp missing", msg)
     self.assertIn("owner decision file missing", msg)
+
+  @needs_full
+  def test_08a2_for_car_r8p_reaches_the_gate_only(self):
+    # revision 2.6.4: cal_target_r8p (owner-confirmed 2026-12-09) passes 5.2 and 5.9, so its car build stops only at the
+    # gate (no proof stamp, no owner decision file); one count more in a changed field is refused at 5.2 (pending)
+    C, CS, _ = mods()
+    nm = "cal_target_r9b" if R28 else "cal_target_r8p"   # 2.8: the same test on the 2.8 confirmed calibration
+    if nm not in CS.SOURCES:
+      self.skipTest(f"spec has no {nm}")
+    msg = self.refuse("car", self.argv(cal=nm, mode="--for-car"))
+    self.assertIn("proof stamp missing", msg)
+    self.assertIn("owner decision file missing", msg)
+    for field in ("ki_q16", "ks_q16", "kf_d"):
+      def bumped(src=CS.SOURCES[nm], field=field):
+        o, t = src()
+        v = C.cal_values(o)[field]
+        return dict(o, **{field: v[:-1] + [v[-1] + 1]}), t
+      with mock.patch.dict(CS.SOURCES, {nm: bumped}):
+        msg = self.refuse("5.2", self.argv(cal=nm, mode="--for-car"))
+        self.assertIn(field, msg)
 
   def test_08b_for_car_gate_without_stamp_or_owner_file(self):
     # The car gate on its own (no image is produced: the gate raises before any write). serialise_cal(for_car=True)
@@ -422,17 +456,24 @@ class Negative(Base):
     C = mods()[0]
     orig = C.CAL_ADDR
     try:
+      if R28:   # 2.8: the 4084-byte block fits from 0x4F000; past the end needs a higher address, a fitting one is lower
+        C.CAL_ADDR = 0x4F100
+        self.refuse("4.7", self.argv(), f"{0x4F100 + C.CAL_LENGTH:#x}")
+        C.CAL_ADDR = orig - 4
+        self.refuse("4.21", self.argv(), "CAL_ADDR")
+        return
       C.CAL_ADDR = 0x4F000                         # the 2.1/2.2 address: the block would run past 0x50000
       self.refuse("4.7", self.argv(), f"{0x4F000 + C.CAL_LENGTH:#x}")
-      C.CAL_ADDR = orig - 0x100                    # an address that fits (after the cave, before 0x50000) but is
-      self.refuse("4.21", self.argv(), "CAL_ADDR")  # not the cave's CAL_ADDR (0x4E800 overlaps the 2.5.2+ cave)
+      C.CAL_ADDR = orig + 0x100                    # an address that fits (after the cave, before 0x50000) but is
+      self.refuse("4.21", self.argv(), "CAL_ADDR")  # not the cave's CAL_ADDR (below CAL_ADDR overlaps a 12288+ B cave)
     finally:
       C.CAL_ADDR = orig
 
   def test_15_spec_folder_not_revision_25(self):
     for other in ("spec", "spec22", "spec23", "spec24"):
       p = os.path.join(B.EA, other)
-      if os.path.isdir(p):
+      # spec22 here holds only the two files the provenance tests read; a partial folder is refused before 0.1
+      if os.path.isfile(os.path.join(p, "angle_ref_mazda.py")):
         self.refuse("0.1", self.argv(spec=p), "spec revision")
     mods()                                         # back to SPEC for the following tests
 
@@ -458,14 +499,20 @@ class Negative(Base):
       if os.path.isdir(old):
         self.refuse("4.20", self.argv(cave=old))
 
+  @needs_full
   def test_16_for_car_refusals_25(self):
     # task 5 and the 2.5 rules. consts.car_refusals (5.2) first:
     msg = self.refuse("5.2", self.argv(cal="cal_first_drive", mode="--for-car"))
     self.assertIn("seed_n", msg)                                 # unconfirmed engage wait
-    msg = self.refuse("5.2", self.argv(cal="cal_fd_v3", mode="--for-car"))
+    if not R28:   # 2.8: cal_fd_v3 no longer loads (cross rule auth_at_limit, 5.1); r9a stands for an unconfirmed set
+      msg = self.refuse("5.2", self.argv(cal="cal_fd_v3", mode="--for-car"))
+    else:
+      msg = self.refuse("5.2", self.argv(cal="cal_target_r9a", mode="--for-car"))
     self.assertIn("owner confirmation pending", msg)
     C, CS, _ = mods()
-    for name, field in (("cal_fd_r5", "kf_d"), ("cal_fd_r5", "seed_n"), ("cal_target_r5", "law_hi")):
+    bumps = ((("cal_target_r9b", "kf_d"), ("cal_target_r9b", "seed_n"), ("cal_target_r9b", "h_lo")) if R28 else
+             (("cal_fd_r5", "kf_d"), ("cal_fd_r5", "seed_n"), ("cal_target_r5", "law_hi")))
+    for name, field in bumps:
       def bumped(src=CS.SOURCES[name], field=field):
         o, t = src()
         v = C.cal_values(o)[field]
@@ -475,22 +522,23 @@ class Negative(Base):
         msg = self.refuse("5.2", self.argv(cal=name, mode="--for-car"))
         self.assertIn(field, msg)
 
+  @needs_full
   def test_16b_builder_confirmed_check_independent_of_car_refusals(self):
     # 5.9 is the builder's own comparison: with consts.car_refusals switched off (as if the spec had a bug), a car
     # build of a bumped cal_fd_r5, of cal_first_drive and of a copy of cal_fd_r5 under another name still refuses
     C, CS, _ = mods()
 
-    def bumped(src=CS.SOURCES["cal_fd_r5"]):
+    def bumped(src=CS.SOURCES[CONF]):
       o, t = src()
       return dict(o, kf_d=[56] * 6), t
     with mock.patch.object(C, "car_refusals", lambda cal: []):
-      with mock.patch.dict(CS.SOURCES, {"cal_fd_r5": bumped}):
-        msg = self.refuse("5.9", self.argv(cal="cal_fd_r5", mode="--for-car"))
+      with mock.patch.dict(CS.SOURCES, {CONF: bumped}):
+        msg = self.refuse("5.9", self.argv(cal=CONF, mode="--for-car"))
         self.assertIn("kf_d", msg)
       msg = self.refuse("5.9", self.argv(cal="cal_first_drive", mode="--for-car"))
       self.assertIn("not a confirmed calibration", msg)
-      with mock.patch.dict(CS.SOURCES, {"cal_fd_r5_copy": CS.SOURCES["cal_fd_r5"]}):
-        msg = self.refuse("5.9", self.argv(cal="cal_fd_r5_copy", mode="--for-car"))
+      with mock.patch.dict(CS.SOURCES, {CONF + "_copy": CS.SOURCES[CONF]}):
+        msg = self.refuse("5.9", self.argv(cal=CONF + "_copy", mode="--for-car"))
         self.assertIn("not a confirmed calibration", msg)
 
   # 17-19: revision 2.5 (second entry, seed routine, pinned debounce limit) --------------------------------------------
@@ -579,15 +627,16 @@ class Negative(Base):
 
 
 class Positive(Base):
+  @needs_full
   def test_build_and_determinism(self):
-    b1 = B.run(self.argv(cal="cal_fd_r5"), log=quiet)
+    b1 = B.run(self.argv(cal=CONF), log=quiet)
     first = {f: open(os.path.join(self.build_out, f), "rb").read() for f in os.listdir(self.build_out)}
     self.assertTrue(all(f.startswith("TEST-ONLY-NOT-FOR-CAR_") for f in first))
     other = os.path.join(self.out, "second")
     cwd = os.getcwd()
     try:
       os.chdir("/")
-      a2 = self.argv(cal="cal_fd_r5")
+      a2 = self.argv(cal=CONF)
       a2[a2.index("--out") + 1] = other
       b2 = B.run(a2, log=quiet)
     finally:

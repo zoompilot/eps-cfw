@@ -4,7 +4,7 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-WP8 proof 8.7 (closed loop), spec 2.5.3: the compiled cave of a final image, run on the bare SH-2A core
+WP8 proof 8.7 (closed loop), spec 2.5.4: the compiled cave of a final image, run on the bare SH-2A core
 (firmware/emu/cavemu.py), wired into rev4's Loop2 (control/rev4/r4lib.py, read-only, loaded with its BUILD guard set
 to this spec's BUILD, as the spec author's n2_lock.py does) on family_v3 members.
 
@@ -30,6 +30,7 @@ StockLkas rules) and the call predicate (state 6 or fade != 0 at the end of the 
 handed back to Loop2 is then slot x fade gain / 0x400 (lkas_output), instead of Loop2's fixed full gain. No seed
 routine: no episode stops.
 """
+import glob
 import hashlib
 import os
 import sys
@@ -38,13 +39,17 @@ import types
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 EA = os.path.abspath(os.path.join(HERE, "..", ".."))
-SPEC = os.path.join(EA, "spec25")
+SPEC = os.path.join(EA, "spec29")   # revision 2.9 copy of verify/closedloop87_28 (criteria_29 U1: same thresholds, 2.9 pins)
 if os.path.abspath(os.environ.get("EPS_SPEC_DIR", "")) != SPEC:
   raise SystemExit(f"EPS_SPEC_DIR must be {SPEC}")
 R4 = os.path.join(EA, "control", "rev4")
 FWE = os.path.join(EA, "firmware", "emu")
 sys.path[:0] = [SPEC, os.path.join(SPEC, "tests"), R4]
 import consts as C  # noqa: E402
+if ((C.BUILD_ID, C.CAL_VERSION) != (0x11, 12) or getattr(C, "R_TRACK_FAULT", None) != 15 or not getattr(C, "REV29", False)
+    or getattr(C, "GATE_TOL16", None) != 36 or getattr(C, "SLEW_MON", False) is not True):
+  # the 2.8 profile key of proof/suite.py (criteria_28.md U0)
+  raise SystemExit("closedloop87_29 needs spec 2.9 (BUILD 0x11, CAL_VERSION 12, R_TRACK_FAULT 15, GATE_TOL16 36, REV29)")
 _src = open(os.path.join(R4, "r4lib.py")).read()
 assert "BUILD_ID_EXPECTED = 5" in _src
 R = types.ModuleType("r4lib")
@@ -58,13 +63,16 @@ import family_v3 as F3  # noqa: E402
 assert E.A is A and E.C is C and R.A is A and R.C is C, "spec modules bound twice"
 
 R4_SHA = hashlib.sha256(_src.encode()).hexdigest()
-# images from `builder/build_m1.py --test --out builder/out/release`, cave from `firmware/build.sh cave` (README)
-IMG_DIR = os.environ.get("CL87_IMG_DIR", os.path.join(EA, "builder", "out", "release"))
-CAVE_DIR = os.environ.get("CL87_CAVE_DIR", os.path.join(EA, "firmware", "out", "cave"))
-CAVE_SHA = "13896af93d6866a95c824fbc9c9a7ac2f41fdee061999b3b4bdf2b1e1d197c38"
+CAVE_DIR = os.environ.get("CL87_CAVE_DIR", os.path.join(EA, "firmware", "out", "cave"))   # `firmware/build.sh cave`
+CAVE_SHA = "f4a8a6fa611829782abcdda539e9a0df8e7c51b96190a022ce56d6752ef44c35"
 CAVE_ORG = 0x4BB00
-IMAGES = {"cal_target_r5": "TEST-ONLY-NOT-FOR-CAR_ksd5-m1_b0a_cal_target_r5_a2785ae31f5e.bin",
-          "cal_fd_r5": "TEST-ONLY-NOT-FOR-CAR_ksd5-m1_b0a_cal_fd_r5_00ef3160f157.bin"}
+# the TEST images, one builder directory per calibration: builder/out/final29_<suffix> for cal_target_<suffix> (today
+# r9b; a newly built calibration is picked up from its directory, no edit here), e.g. `builder/build_m1.py --cave-dir
+# firmware/out/cave --cal cal_target_r9b --test --out builder/out/final29_r9b`
+IMG_DIRS = {"cal_target_" + os.path.basename(d)[len("final29_"):]: d
+            for d in sorted(glob.glob(os.path.join(EA, "builder", "out", "final29_*"))) if os.path.isdir(d)}
+IMAGES = {c: os.path.basename(next(iter(sorted(glob.glob(os.path.join(d, "TEST-ONLY-NOT-FOR-CAR_*.bin")))), "missing.bin"))
+          for c, d in IMG_DIRS.items()}
 STATE = range(C.STATE_BASE, C.STATE_BASE + C.STATE_SIZE)
 SEEDB = range(C.SEED_BASE, C.SEED_BASE + C.SEED_SIZE)
 OWN = set(STATE) | set(SEEDB)
@@ -82,13 +90,13 @@ def sha(b):
 
 
 def load_image(cal):
-  p = os.path.join(IMG_DIR, IMAGES[cal])
+  p = os.path.join(IMG_DIRS[cal], IMAGES[cal])
   img = open(p, "rb").read()
   want = open(p + ".sha256").read().split()[0]
   assert sha(img) == want, "image sha256 differs from its .sha256 file"
   cave = open(os.path.join(CAVE_DIR, "cave.bin"), "rb").read()
   assert sha(cave) == CAVE_SHA
-  assert img[CAVE_ORG:CAVE_ORG + len(cave)] == cave, "image does not carry cave 13896af9"
+  assert img[CAVE_ORG:CAVE_ORG + len(cave)] == cave, "image does not carry cave f4a8a6fa"
   return img, E.syms_of(CAVE_DIR)
 
 
@@ -125,10 +133,18 @@ class StockModel:
     self.entered6 = []             # ticks of 4 -> 6
     self.called_next = True
 
-  def step(self, t, speed_raw, drv):
-    """Before the cave on tick t (lkas_step order: state machine and fade, then the hook). drv = the driver word."""
+  def step(self, t, speed_raw, drv, prev_slot=None):
+    """Before the cave on tick t (lkas_step order: state machine and fade, then the hook). drv = the driver word.
+    2.8: prev_slot = the slot the previous tick left. Stock's lkas_override 0x4AD8A as the 2.8 spec models it
+    (angle_ref_mazda.stock_override_model, round 4): the count rises only while LK_STATE is 4..6 and the driver word
+    and the previous slot are strictly opposite, else it resets; the 2.6.4 harness counted on |driver| alone."""
     self.ovr_s = C.STOCK_OVR_LPF_K * (min(abs(drv), 0x7FFF) - rtz15(self.ovr_s)) + self.ovr_s
-    self.ovr_cnt = self.ovr_cnt + 1 if rtz15(self.ovr_s) > C.STOCK_OVR_THRESH else 0
+    if prev_slot is None:
+      self.ovr_cnt = self.ovr_cnt + 1 if rtz15(self.ovr_s) > C.STOCK_OVR_THRESH else 0
+    else:
+      opp = (drv > 0 and prev_slot < 0) or (drv < 0 and prev_slot > 0)
+      self.ovr_cnt = (min(self.ovr_cnt + 1, C.STOCK_OVR_TICKS)
+                      if self.lk in (4, 5, 6) and opp and rtz15(self.ovr_s) > C.STOCK_OVR_THRESH else 0)
     ovr = self.ovr_cnt >= C.STOCK_OVR_TICKS
     q = self.lk == 3 and C.GATE_SPEED_MIN <= speed_raw <= C.GATE_SPEED_MAX
     if q:
@@ -225,7 +241,7 @@ class EmuRef:
     inp = dict(inp)
     sm = self.stock
     if sm is not None:
-      sm.step(t, inp["speed_raw"], inp["drv_raw"])
+      sm.step(t, inp["speed_raw"], inp["drv_raw"], self.prev_slot)
       inp.update(sm.inputs())
       inp["called"] = sm.called_next
     o = self.spec.tick(inp)
@@ -293,7 +309,9 @@ class EmuRef:
       if abs(slot) > lim:
         self.viol.append((t, "over_cap", (prev, slot, lim, v_raw)))
       if grows:
-        rls = ((self.cal.s32("rl_d") * ((1 << 24) // max(g, 1))) >> 14) + 1 if g > 0 else 0
+        # 2.8: the block holds rl_q10 (rl_d x 1024 when the calibration has no own value); the same bound as 2.6.4's
+        # rl_d x 1024 / G, now rl_q10 x floor(2^24 / G) >> 24
+        rls = ((self.cal.s32("rl_q10") * ((1 << 24) // max(g, 1))) >> 24) + 1 if g > 0 else 0
         if abs(slot - prev) > rls + 1:
           self.viol.append((t, "rate", (prev, slot, rls)))
         if reason != C.R_STEERING:

@@ -329,6 +329,13 @@ class Build:
     if missing:
       raise BuildError(f"0.1 spec revision: {spec}/consts.py lacks {missing} (not revision 2.5)")
     self.C, self.CS, self.A, self.ES, self.CC = C, CS, A, ES, CC
+    # revision 2.8: the 2.7 block layout (consts.REV27_LAYOUT) leaves 21 CAL_DEFAULT fields and the derived words
+    # consts.DEAD_27_DERIVED out of the block; 5.5, 5.8 and 5.9 compare only what the block carries. False for every
+    # spec before 2.8, whose checks are unchanged.
+    self.r28 = (C.BUILD_ID in (0x10, 0x11) and C.CAL_VERSION == 12 and getattr(C, "R_TRACK_FAULT", None) == 15
+                and getattr(C, "REV27_LAYOUT", False) is True)
+    if self.a.wp6_review is None:   # firmware/review is the review of the 2.9 cave (research pin wp6_review_29_f4a8a6fa)
+      self.a.wp6_review = DEF_REVIEW
     self.spec_dir = spec
     self.spec_label = os.path.relpath(spec, EA) if spec.startswith(EA + os.sep) else spec
     self.spec_files = {f: sha(open(os.path.join(spec, f), "rb").read())
@@ -654,7 +661,7 @@ class Build:
         bad.append((hex(a), kind, hex(ea), sz))
     unresolved = sum(1 for a, k, ea, sz in r["access"] if ea is None)
     self.need(not bad, "4.10e", "linear decode of all .text: every resolved access is allowed for one of the two "
-              "entries (reads: state/seed block/cal/code/SNAPSHOT/SEED_SNAPSHOT; writes: state/slot/fade pair/TX "
+              "entries (reads: state/seed block/cal/code/SNAPSHOT/SEED_SNAPSHOT/TX_PEND of handle 2 at 2.5.4; writes: state/slot/fade pair/TX "
               "buffers/seed block/engage counter; calls: cave functions, can_transmit, 0x4B734, lkas_output)",
               f"{bad[:10]}", f"{len(r['access']) - unresolved} resolved; per-entry rules and the accesses this linear "
               f"pass cannot resolve ({unresolved}) are checked by 4.10a-4.10d")
@@ -775,8 +782,11 @@ class Build:
     for f in ES.SEED_FLASH:
       o, k, n = C.CAL_OFFSETS[f]
       seed_cal |= set(range(C.CAL_ADDR + o, C.CAL_ADDR + o + n * (4 if k == "s32" else 2)))
+    # revision 2.5.4 (protocol 3.0): after can_transmit(2) refuses, tx_send reads can_transmit's pending halfword of
+    # handle 2 (consts.TX_PEND), read only and only from the main entry; no older build reads it
+    tx_pend = set(range(C.TX_PEND[C.TX_HANDLE_FAST], C.TX_PEND[C.TX_HANDLE_FAST] + 2)) if C.BUILD_ID >= 0x0B else set()
     return {"state": state, "seed_blk": seed_blk, "cal": cal, "code": set(range(self.text[0], self.rodata[1])),
-            "main_reads": bytes_of(A.SNAPSHOT), "seed_reads": bytes_of(ES.SEED_SNAPSHOT) | seed_cal,
+            "main_reads": bytes_of(A.SNAPSHOT) | tx_pend, "seed_reads": bytes_of(ES.SEED_SNAPSHOT) | seed_cal,
             "main_writes": state | stock_w | tx, "seed_writes": seed_blk | seed_w, "stock_w": stock_w, "tx": tx,
             "seed_w": seed_w, "seed_cal": seed_cal}
 
@@ -1067,6 +1077,8 @@ class Build:
       for k in sorted(C.CAL_DEFAULT):
         want = ref.get(k)
         got_d, got_b = cal.get(k), self.parsed.get(k)
+        if self.r28 and k not in self.parsed:   # 2.8: not in the block; the dict is still compared literally
+          got_b = want
         norm = (lambda v: list(v) if isinstance(v, (list, tuple)) else v)  # noqa: E731
         if norm(got_d) != norm(want) or norm(got_b) != norm(want):
           probs.append(f"{k}: calibration {got_d!r}, block {got_b!r}, confirmed {want!r}")
@@ -1102,6 +1114,9 @@ class Build:
                "ff_knee_recip_q24": (1 << 24) // cal["ff_knee_q8"],
                "law_s01_q16": ((65536 - cal["law_shelf_q16"]) << 16) // (cal["law_t1"] - cal["law_t0"]),
                "law_s23_q16": ((cal["law_shelf_q16"] - cal["law_floor_q16"]) << 16) // (cal["law_t3"] - cal["law_t2"])}
+    if self.r28:   # 2.8: law_s01_q16 / law_s23_q16 are not in the 2.7 layout (consts.DEAD_27_DERIVED)
+      lay = {n_ for n_, _, _, _ in C.CAL_LAYOUT}
+      derived = {k: v for k, v in derived.items() if k in lay and k not in C.DEAD_27_DERIVED}
     for k, v in derived.items():
       if parsed[k] != v:
         mism.append(k)
@@ -1110,6 +1125,8 @@ class Build:
       if name in exp or name in derived or name in ("cal_id", "sum_fix", "seed_n_cmp"):
         continue
       want = cal[name]
+      if self.r28 and name == "rl_q10":   # 2.8: None in a calibration means rl_d << 10 (consts.rl_q10_of)
+        want = C.rl_q10_of(cal)
       got = parsed[name]
       if (got if isinstance(got, list) else [got]) != (want if isinstance(want, list) else [want]):
         mism.append(name)
@@ -1117,7 +1134,7 @@ class Build:
     if "seed_n" in parsed and "seed_n_cmp" in parsed and parsed["seed_n_cmp"] != (~parsed["seed_n"]) & 0xFFFF:
       mism.append("seed_n_cmp")
     self.need(not mism, "5.5", "every field parsed back equals the calibration (scalars, tables, rows), the derived "
-              "fields recomputed here and seed_n_cmp = ~seed_n", f"mismatch in {mism}", f"{nfields} value fields, 4 derived, 3 header")
+              "fields recomputed here and seed_n_cmp = ~seed_n", f"mismatch in {mism}", f"{nfields} value fields, {len(derived)} derived, 3 header")
     self.parsed = parsed
     # CAL_ID: CRC-16/CCITT-FALSE over the block with cal_id and sum_fix zero (own implementation)
     b = bytearray(blob)
@@ -1133,7 +1150,10 @@ class Build:
     s = sum(struct.unpack_from(f">{len(blob) // 2}H", blob)) & 0xFFFF
     self.need(s == 0, "5.7", "u16 sum of the whole block is 0 mod 2^16", f"{s:#06x}")
     try:
-      vc = {k: parsed[k] for k in C.CAL_DEFAULT}
+      if self.r28:   # 2.8: a field the 2.7 block does not carry is inert in the cave; validate the calibration's value
+        vc = {k: (parsed[k] if k in parsed else cal[k]) for k in C.CAL_DEFAULT}
+      else:
+        vc = {k: parsed[k] for k in C.CAL_DEFAULT}
       for name_, _, _, _ in C.CAL_LAYOUT:
         if name_.endswith("_row"):
           vc[name_] = parsed[name_]
@@ -1542,13 +1562,13 @@ def parse_args(argv=None):
   g.add_argument("--test", action="store_true")
   g.add_argument("--for-car", action="store_true")
   ap.add_argument("--out")
-  ap.add_argument("--spec", default=os.environ.get("EPS_SPEC_DIR") or os.path.join(EA, "spec25"),
+  ap.add_argument("--spec", default=os.environ.get("EPS_SPEC_DIR") or os.path.join(EA, "spec29"),
                   help="spec folder (spec = 2.1, spec22, spec23); default EPS_SPEC_DIR, else eps_angle/spec")
   ap.add_argument("--listing", default=DEF_LISTING)
   ap.add_argument("--fix-checksums", default=DEF_FIXCHK)
   ap.add_argument("--toolchain", default=DEF_TC)
   ap.add_argument("--capstone-python", default=DEF_CAPSTONE)
-  ap.add_argument("--wp6-review", default=DEF_REVIEW)
+  ap.add_argument("--wp6-review", default=None, help="default: firmware/review")
   ap.add_argument("--proof-stamp")
   ap.add_argument("--owner-decision")
   a = ap.parse_args(argv)

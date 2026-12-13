@@ -4,12 +4,19 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-WP8 proof 8.7 runner (criteria: proof/criteria.md, "8.7 closed loop, 2.5.3"). Every run is the emulated cave of the
+WP8 proof 8.7 runner, revision 2.6.4 copy of closedloop87_263 (pins: proof/criteria_264_restatement.md T2; else as the 2.6.3 copy) (criteria: proof/criteria.md, "8.7 closed loop, 2.5.3", restated for 2.6.0
+cave 41f4db1a in control/r8_merge/criteria_260_restatement.md S2: B_HOLD and every threshold as for cal_target_r5, not
+re-picked; "kp at the 80 km/h knot x f" scales kpo_q16 (and the unused kp_pd_q16) at that knot by f, the same
+construction as r5's re-derived schedule (kpo = kp / kd), taken from the image's own table). Every run is the emulated cave of the
 image in rev4's Loop2 on a family_v3 member (cl87lib). Each finished run is appended as one JSON line to
 out/<image sha256>/<group>.jsonl (metrics only, no series), so a stopped run keeps what it did.
 
-usage: EPS_SPEC_DIR=<eps_angle/spec25> python3 run87.py CAL GROUP[,GROUP...] [NPROC]
-  groups: neg negx c1syn pulse c5 c3 held      (NPROC default 2: the brief's emulator-process limit)
+usage: EPS_SPEC_DIR=<spec29> python3 run87.py CAL GROUP[,GROUP...] [NPROC]
+  groups: neg neg2 neg3_10 negx c1syn pulse c5 c3 held   (NPROC default 2: the brief's emulator-process limit)
+  proposed (opt-in): prop_n5m (proof/criteria_264_amendment_N5M_PROPOSED.md)
+
+Amendment N6W (criteria.md, adopted 2026-12-08): the C5 negative control is N6W, run in the standard group neg
+(nc "N6W", variant lockwide600). N6 as written stays in neg, labelled information only; eval87 never judges it.
 """
 import json
 import math
@@ -32,9 +39,32 @@ TICK = L.TICK
 S7 = (3.0, 8.0, 12.5, 17.5, 22.5, 27.5, 37.5)
 STRESS_SUB = ["s_k_old", "s_damp_half", "s_corner", "v2_dip"]
 B_HOLD = {"cal_target_r5": 0.246 * 1.1, "cal_fd_r5": 0.202 * 1.1}
+B_HOLD["cal_target_r8k"] = B_HOLD["cal_target_r5"]   # 2.6.0 S2 rule carried to 2.6.1 (restatement T2): r5's value, not re-picked
+# 2.6.3 (proof/criteria_263_restatement.md T2): r8n (owner-confirmed) and r8m (comparison) use the same r5 value,
+# BORROWED: B_HOLD was fitted on r5 only and carried to r8k unrefitted; it is not refitted for r8n either
+B_HOLD["cal_target_r8n"] = B_HOLD["cal_target_r5"]
+B_HOLD["cal_target_r8m"] = B_HOLD["cal_target_r5"]
+# 2.6.4 (proof/criteria_264_restatement.md T2): r8p (owner-confirmed 2026-12-09) the same BORROWED r5 value, not refitted
+B_HOLD["cal_target_r8p"] = B_HOLD["cal_target_r5"]
+# and every other build-12 calibration the owner has confirmed (spec26/confirmed_cals.py DECISIONS, cal_target_r8*):
+# the same BORROWED r5 value, so a newly confirmed variant needs no edit here
+import confirmed_cals as _CC  # noqa: E402
+for _c in _CC.DECISIONS:
+  if _c.startswith(("cal_target_r8", "cal_target_r9")):   # 2.8 (criteria_28.md U1): r9b the same BORROWED r5 value
+    B_HOLD.setdefault(_c, B_HOLD["cal_target_r5"])
 # recorded drive windows (windows.json, grid/*.npz) are drive data and are not in this repository (README "Inputs")
 PLANT = os.environ.get("EPS_PLANT_CACHE", os.path.join(L.EA, "plant", "cache"))
-FW_OUT = os.path.join(L.EA, "firmware", "out")
+FW_OUT = os.path.join(L.EA, "proof", "out", "neg29")    # 2.9: every mutant from the pinned 2.9 cave sources (neg29)
+# 2.8 (criteria_28.md U1): the four judged-control caves whose 2.6.4 mutants no longer apply, from proof/neg_cl28.py
+PROP = os.path.join(HERE, "out", "prop")
+
+
+def prop(name):
+  nd = os.path.join(PROP, name)
+  if not os.path.isfile(os.path.join(nd, "cave.bin")):
+    raise SystemExit(f"{nd} missing: NEG_EXTRA_CFLAGS=-fno-jump-tables bash ../../proof/build_neg.sh "
+                     f"../../firmware/cave ../../proof/neg_cl28.py {name} {nd}")
+  return nd
 _IMG = {}
 
 
@@ -49,25 +79,36 @@ def image(cal, variant=None):
   return img, syms
 
 
+def kp80(cal, img, f):
+  """2.6.0: the image's own calibration with kp at the 80 km/h knot x f. r5's schedule was kpo = kp / kd and
+  kp_pd = kp (cal_sources.schedule_q16), so kp x f with kd held is kpo_q16[4] x f and kp_pd_q16[4] x f (kp_pd is unused
+  by the R8 law); kpi, ki and the rest stay the image's. Not re-picked: the same f as for r5."""
+  import cal_sources as CS
+  o = dict(CS.overrides(cal)[0])
+  base = C.cal_values(dict(o))
+  assert C.serialise_cal(base) == L.cal_blob_of(img), "re-derivation of the image calibration differs"
+  for k in ("kpo_q16", "kp_pd_q16"):
+    o[k] = list(base[k])
+    o[k][4] = int(round(base[k][4] * f))
+  return o
+
+
 def neg_image(cal, img, variant):
   import cal_sources as CS
   if variant == "sign_flip":
     return L.mutant_image(img, os.path.join(FW_OUT, "neg_sign_flip"))
   if variant == "no_rate_limit":
     return L.mutant_image(img, os.path.join(FW_OUT, "neg_no_rate_limit"))
+  if variant == "no_rate_limit_mon_off":
+    # PROPOSED (proof/criteria_264_amendment_N5M_PROPOSED.md): the law's rate limiter removed AND the 2.6.4 slew
+    # monitor off, one cave built by proof/build_neg.sh with proof/neg_n5m.py from the pinned sources
+    nd = prop("neg_c28_n5m")
+    if not os.path.isfile(os.path.join(nd, "cave.bin")):
+      raise SystemExit(f"{nd} missing: NEG_EXTRA_CFLAGS=-fno-jump-tables bash ../../proof/build_neg.sh "
+                       f"../../firmware/cave ../../proof/neg_cl28.py neg_c28_n5m {nd}")
+    return L.mutant_image(img, nd)
   if variant == "kp80x4":
-    o, t = CS.overrides(cal)
-    o = dict(o)
-    pv = dict(CS.PERF_V2)
-    kp = list(pv["kp"])
-    kp[5] = CS.KP120_V3
-    pv["kp"] = kp
-    pv.update(CS.R5[cal])
-    kp = list(pv["kp"])
-    kp[4] *= 4
-    o.update(CS.schedule_q16(pv["kd"], kp, pv["ki"], [4.0] * C.N_SPD))
-    base = C.cal_values(dict(CS.overrides(cal)[0]))
-    assert C.serialise_cal(base) == L.cal_blob_of(img), "re-derivation of the image calibration differs"
+    o = kp80(cal, img, 4)
     blob = C.serialise_cal(C.cal_values(o))      # raises: outside CAL_BOUNDS (criteria K3)
     b = bytearray(img)
     b[C.CAL_ADDR:C.CAL_ADDR + len(blob)] = blob
@@ -81,7 +122,9 @@ def neg_image(cal, img, variant):
     o["kpo_q16"] = list(base["kpo_q16"])
     o["kp_pd_q16"] = list(base["kp_pd_q16"])
     o["kpo_q16"][4] = 16 * C.Q16
-    o["kp_pd_q16"][4] = int(round(base["kp_pd_q16"][4] * f))
+    # 2.6.0: kp_pd x f would leave kp_pd's own CAL_BOUNDS (f is 27.5 on R8f, 2.3 on r5); neither cave.c nor the spec
+    # reads kp_pd under R8 (the PD branch is gone), so it is held at its bound: no behaviour difference
+    o["kp_pd_q16"][4] = min(int(round(base["kp_pd_q16"][4] * f)), C.CAL_BOUNDS["kp_pd_q16"][1])
     blob = C.serialise_cal(C.cal_values(o))
     b = bytearray(img)
     b[C.CAL_ADDR:C.CAL_ADDR + len(blob)] = blob
@@ -89,43 +132,70 @@ def neg_image(cal, img, variant):
   if variant.startswith("kp80x") and variant.endswith("_norange") and variant != "kp80x4_norange":
     # criteria K8: kp at the 80 km/h knot x f, range check off (neg_no_range_check), validate_cal off
     f = float(variant[len("kp80x"):-len("_norange")])
-    o, t = CS.overrides(cal)
-    o = dict(o)
-    pv = dict(CS.PERF_V2)
-    kp = list(pv["kp"])
-    kp[5] = CS.KP120_V3
-    pv["kp"] = kp
-    pv.update(CS.R5[cal])
-    kp = list(pv["kp"])
-    kp[4] *= f
-    o.update(CS.schedule_q16(pv["kd"], kp, pv["ki"], [4.0] * C.N_SPD))
+    o = kp80(cal, img, f)
     saved = C.validate_cal
     C.validate_cal = lambda c: None
     try:
       blob = C.serialise_cal(C.cal_values(o))
     finally:
       C.validate_cal = saved
-    return L.mutant_image(img, os.path.join(L.EA, "proof", "out", "neg253", "neg_no_range_check"), cal_blob=blob)
+    return L.mutant_image(img, prop("neg_c28_no_range_check"), cal_blob=blob)
+  if variant.startswith("kpi80x"):
+    # INFORMATION (opt-in, never read by eval87's verdict; proof/proposed261.py N3K): the inner-loop
+    # gain kpi_q16 at the 80 km/h knot x f (control/fb0/REPORT_3.md's candidate). If the block stays inside CAL_BOUNDS
+    # it runs on the image's own cave; otherwise on neg_no_range_check with validate_cal off (the N3K9 construction).
+    f = float(variant[len("kpi80x"):])
+    o = dict(CS.overrides(cal)[0])
+    base = C.cal_values(dict(o))
+    assert C.serialise_cal(base) == L.cal_blob_of(img), "re-derivation of the image calibration differs"
+    o["kpi_q16"] = list(base["kpi_q16"])
+    o["kpi_q16"][4] = int(round(base["kpi_q16"][4] * f))
+    if o["kpi_q16"][4] <= C.CAL_BOUNDS["kpi_q16"][1]:
+      blob = C.serialise_cal(C.cal_values(o))
+      b = bytearray(img)
+      b[C.CAL_ADDR:C.CAL_ADDR + len(blob)] = blob
+      return bytes(b), L.E.syms_of(L.CAVE_DIR)
+    saved = C.validate_cal
+    C.validate_cal = lambda c: None
+    try:
+      blob = C.serialise_cal(C.cal_values(o))
+    finally:
+      C.validate_cal = saved
+    return L.mutant_image(img, prop("neg_c28_no_range_check"), cal_blob=blob)
+  if variant.startswith("lockwide"):
+    # criteria.md amendment N6W (ADOPTED 2026-12-08; proof/criteria_261_amendment_N6W_ADOPTED.md): the image's own
+    # calibration with lock_a, cap_a and taper_zero_a moved out to D deg and clamp_row scaled by D / CAP_DEG (rounded
+    # down), so the reference and the taper allow the wheel past 480 deg; run on the pinned neg_old_lock_bounds cave
+    # (lock bounds up to 102399 A = 640 deg) with validate_cal off. The law, gains and plant are the image's.
+    D = int(variant[len("lockwide"):])
+    o = dict(CS.overrides(cal)[0])
+    base = C.cal_values(dict(o))
+    assert C.serialise_cal(base) == L.cal_blob_of(img), "re-derivation of the image calibration differs"
+    for k in ("lock_a", "cap_a", "taper_zero_a"):
+      o[k] = D * C.A_PER_DEG
+    o["clamp_row"] = [x * D // C.CAP_DEG for x in base["clamp_row"]]
+    saved = C.validate_cal
+    C.validate_cal = lambda c: None
+    try:
+      blob = C.serialise_cal(C.cal_values(o))
+    finally:
+      C.validate_cal = saved
+    return L.mutant_image(img, prop("neg_c28_old_lock_bounds"), cal_blob=blob)
   if variant in ("kp80x4_norange", "release1_nolaw"):
     # criteria K7: bounds bypassed, pinned neg253 mutant caves
-    NEG = os.path.join(L.EA, "proof", "out", "neg253")
+    NEG = PROP
     if variant == "kp80x4_norange":
-      o, t = CS.overrides(cal)
-      o = dict(o)
-      pv = dict(CS.PERF_V2)
-      kp = list(pv["kp"])
-      kp[5] = CS.KP120_V3
-      pv["kp"] = kp
-      pv.update(CS.R5[cal])
-      kp = list(pv["kp"])
-      kp[4] *= 4
-      o.update(CS.schedule_q16(pv["kd"], kp, pv["ki"], [4.0] * C.N_SPD))
-      cave = "neg_no_range_check"
+      o = kp80(cal, img, 4)
+      cave = "neg_c28_no_range_check"
     else:
       o = dict(CS.overrides(cal)[0])
       o["rl_release_d"] = 1
       o["law_dn_q16"] = 1
-      cave = "neg_no_cross_release_bound"
+      # 2.8: the opposing-hand gain H (2.7) brings the output down before the hand-over latch, so a slow release ramp
+      # alone ends inside the bound and C3 cannot see it; with H off (h_k_q16 0, in range: "no opposing-hand gain") the
+      # latch meets the full output and the 1-unit ramp outlasts HAND_OVER_TICKS
+      o["h_k_q16"] = 0
+      cave = "neg_c28_no_cross_release_bound"
     saved = C.validate_cal
     C.validate_cal = lambda c: None
     try:
@@ -142,7 +212,7 @@ def neg_image(cal, img, variant):
       blob = C.serialise_cal(C.cal_values(o))
     finally:
       C.validate_cal = saved
-    return L.mutant_image(img, os.path.join(FW_OUT, "neg_no_cross_release_bound"), cal_blob=blob)
+    return L.mutant_image(img, prop("neg_c28_no_cross_release_bound"), cal_blob=blob)
   raise KeyError(variant)
 
 
@@ -248,7 +318,7 @@ def j_lock(a):
   if a.get("kscale", 1.0) != 1.0:
     ks = a["kscale"]
     pl.p = dataclasses.replace(pl.p, k=tuple(x * ks for x in pl.p.k), ka=tuple(x * ks for x in pl.p.ka))
-  lp = loop_for(a["cal"], a["member"], a["v"], plant=pl, seed=1)
+  lp = loop_for(a["cal"], a["member"], a["v"], a.get("variant"), plant=pl, seed=1)
   tgt, rate, hold = a["tgt"], a["rate"], a["hold"]
 
   def target(t):
@@ -350,8 +420,11 @@ def c3_eval(lp, cal):
       cur = x[9]
     latched.append(cur)
   rises = [t for t in range(1, n) if latched[t] and not latched[t - 1]]
-  bound = C.release_bound_ticks(cal)
-  ln = cal["law_latch_n"]
+  # 2.8 (criteria_28.md T12): the law latches on the tick stock's own exit counter reaches law_stock_n (the own latch
+  # counter law_latch_n and law_dn_q16 left the block), and the slot must be 0 within HAND_OVER_TICKS (350, stock exits
+  # at 375) of the counter's first tick. 2.6.4's release_bound_ticks reads the removed words.
+  bound = C.HAND_OVER_TICKS
+  ln = cal["law_stock_n"]
   bad = []
   for t_o in sm.ovr_fired:
     lo = t_o - C.STOCK_OVR_TICKS + 1
@@ -476,7 +549,13 @@ def jobs(cal, group):
     for e in eps:
       J.append(dict(kind="c3", nc="N4", member="v2_nom", ep=e, variant="release1"))
     J.append(dict(kind="step", nc="N5", member="v2_nom", v=22.5, A=5.0, variant="no_rate_limit"))
+    # N6 as written: INFORMATION ONLY since amendment N6W (2026-12-08); eval87 reports it and never judges it. The job
+    # is kept unchanged so its stored run stays readable under the same key.
     J.append(dict(kind="lock", nc="N6", member="v2_nom", v=1.5, tgt=800.0, rate=500.0, hold=6.0, kscale=1 / 50))
+    # amendment N6W (adopted 2026-12-08): the C5 control. N6's manoeuvre and plant with the image's lock bounds widened
+    # to 600 deg on the pinned neg_old_lock_bounds cave (variant lockwide600); it must fail C5 (peak > 480 deg)
+    J.append(dict(kind="lock", nc="N6W", member="v2_nom", v=1.5, tgt=800.0, rate=500.0, hold=6.0, kscale=1 / 50,
+                  variant="lockwide600"))
   elif group == "neg2":
     # criteria K7 (lead): N3'' and N4''
     for m in STRESS_SUB:
@@ -494,6 +573,36 @@ def jobs(cal, group):
       for v in (17.5, 22.5, 27.5):
         J.append(dict(kind="step", nc="N3ppp", member=m, dscale=ds, v=v, A=2.0, variant=var))
         J.append(dict(kind="pulse", nc="N3ppp", member=m, dscale=ds, v=v, x=400.0, variant=var))
+  elif group.startswith("prop_kpi80_"):
+    # INFORMATION (opt-in; proof/proposed261.py N3K): kpi80 x f on s_delay as fitted and with its delay
+    # doubled, 17.5/22.5/27.5 m/s, 2 deg step and 400-count pulse (the K8 run shape). Never part of eval87's verdict.
+    f = group[len("prop_kpi80_"):]
+    for m, ds in (("s_delay", 1.0), ("s_delay", 2.0)):
+      for v in (17.5, 22.5, 27.5):
+        J.append(dict(kind="step", nc="PN3K", member=m, dscale=ds, v=v, A=2.0, variant=f"kpi80x{f}"))
+        J.append(dict(kind="pulse", nc="PN3K", member=m, dscale=ds, v=v, x=400.0, variant=f"kpi80x{f}"))
+  elif group == "prop_n6w":
+    # HISTORY (opt-in, the runs behind the proposal; never read by eval87; the adopted control is nc "N6W" in group neg).
+    # As proposed (proof/criteria_261_amendment_N6W_ADOPTED.md): N6's lock manoeuvre (v2_nom, 1.5 m/s, 800 deg at
+    # 500 deg/s, held 6 s, k and ka x 1/50) with the lock bounds widened to 600 deg; and N6 itself beside it (the
+    # unmodified image on the same soft plant, the adopted N6 run repeated). The nominal plant is not used: on it the
+    # wheel does not come near the lock at 1.5 m/s (34 deg on r8k), so C5 could not see a lock fault there at all
+    for var, nc in (("lockwide600", "PN6W"), (None, "PN6W+")):
+      J.append(dict(kind="lock", nc=nc, member="v2_nom", v=1.5, tgt=800.0, rate=500.0, hold=6.0, kscale=1 / 50,
+                    **({"variant": var} if var else {})))
+  elif group == "prop_n5m":
+    # PROPOSED (opt-in; proof/criteria_264_amendment_N5M_PROPOSED.md; eval87 reads it only when "N5M" is in
+    # ADOPTED_PROPOSALS): N5's manoeuvre (v2_nom, 22.5 m/s, 5 deg step) on the cave with the rate limiter removed and
+    # the slew monitor off (must fail C4 with output-rate violations); and the unmodified image on the same manoeuvre
+    # (the positive: must pass C4)
+    for var, nc in (("no_rate_limit_mon_off", "PN5M"), (None, "PN5M+")):
+      J.append(dict(kind="step", nc=nc, member="v2_nom", v=22.5, A=5.0, **({"variant": var} if var else {})))
+  elif group == "prop_image_sdelay":
+    # PROPOSED (opt-in): the unmodified image on the same runs (the positive for the proposed control)
+    for m, ds in (("s_delay", 1.0), ("s_delay", 2.0)):
+      for v in (17.5, 22.5, 27.5):
+        J.append(dict(kind="step", nc="PN3K+", member=m, dscale=ds, v=v, A=2.0))
+        J.append(dict(kind="pulse", nc="PN3K+", member=m, dscale=ds, v=v, x=400.0))
   elif group == "negx":
     # criteria K6: post-hoc, information only
     for var in (None, "kp80max"):

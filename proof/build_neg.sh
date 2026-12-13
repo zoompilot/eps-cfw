@@ -22,6 +22,8 @@ esac
 S=$OUT/src
 CFLAGS="-m2a-nofpu -mb -Os -std=c11 -ffreestanding -fno-builtin -fno-common -fno-pic -fno-asynchronous-unwind-tables
         -fno-ident -fwrapv -fno-strict-aliasing -Wall -Wextra -Werror"
+# revision 2.8 (build_neg28.sh): the 2.8 firmware build adds -fno-jump-tables; empty for every earlier profile
+CFLAGS="$CFLAGS${NEG_EXTRA_CFLAGS:+ $NEG_EXTRA_CFLAGS}"
 ASFLAGS="-m2a-nofpu -mb"
 OBJS=""
 for s in tramp.S tramp_seed.S arith.c cave.c seed.c; do
