@@ -9,7 +9,7 @@ eval87.evaluate runs on synthetic run files (every expected job of every group i
 dir); no emulator runs. The records are "good" (every criterion holds), and each negative control's records fail their
 criterion, unless a test says otherwise. Checks: N6W and N5M in the verdict, N6 and N5 as written never in it.
 
-usage: EPS_SPEC_DIR=<spec29> python3 -m pytest -q -p no:cacheprovider test_eval87.py
+usage: EPS_SPEC_DIR=<spec30> python3 -m pytest -q -p no:cacheprovider test_eval87.py
 """
 import json
 import os

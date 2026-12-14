@@ -45,7 +45,7 @@ EA = os.path.dirname(HERE)
 BUILDER = os.path.join(EA, "builder")
 FW = os.path.join(EA, "firmware")
 FWE = os.environ.get("WP8_FWE", os.path.join(FW, "emu"))   # 2.6.0 merge: a staged harness copy may stand in
-SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(EA, "spec29"))
+SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(EA, "spec30"))
 # revision 2.6.0: the profile is chosen by the spec's BUILD_ID, read from consts.py as text (no import here, so the
 # module search order of the evaluator is unchanged). Below 0x0C every value is exactly the 2.5.4 one.
 _CONSTS_TXT = open(os.path.join(SPEC, "consts.py")).read()
@@ -93,7 +93,7 @@ if R28 and hashlib.sha256(open(os.path.join(HERE, "criteria_28.md"), "rb").read(
 # it) with the 2.9 pins below: the cave, the WP6 review pin, the mutant dir, the stack window, the criteria file and 8.10
 # with T14. Until the owner approves criteria_29.md the suite runs only with WP8_CRITERIA29_DRAFT=1 against
 # proof/criteria_29_PROPOSED.md; evaluate.py writes no stamp then.
-R29 = (BUILD_ID == 0x11 and CAL_VERSION == 12 and re.search(r"^R_TRACK_FAULT = 15\b", _CONSTS_TXT, re.M) is not None
+R29 = (BUILD_ID in (0x11, 0x12) and CAL_VERSION == 12 and re.search(r"^R_TRACK_FAULT = 15\b", _CONSTS_TXT, re.M) is not None
        and re.search(r"^GATE_TOL16 = 36\b", _CONSTS_TXT, re.M) is not None
        and re.search(r"^REV29 = True\b", _CONSTS_TXT, re.M) is not None)
 CAVE_29_SHA = "f4a8a6fa611829782abcdda539e9a0df8e7c51b96190a022ce56d6752ef44c35"
@@ -114,7 +114,7 @@ if R29:
   CRITERIA28_SHA = hashlib.sha256(open(_c29, "rb").read()).hexdigest()
   CAVE_28_SHA, R28 = CAVE_29_SHA, True     # the 2.8 identity checks compare against the 2.9 cave
 if not R29:   # this repository carries spec 2.9 only; the older profiles below are kept as the research wrote them
-  raise SystemExit(f"spec {SPEC}: BUILD {BUILD_ID:#x} CAL_VERSION {CAL_VERSION}: not spec 2.9 (set EPS_SPEC_DIR to spec29)")
+  raise SystemExit(f"spec {SPEC}: BUILD {BUILD_ID:#x} CAL_VERSION {CAL_VERSION}: not spec 2.9 (set EPS_SPEC_DIR to spec30)")
 if R26 and not R28 and (BUILD_ID != 0x0C or CAL_VERSION != 8 or not R262 or not R263 or not R264):
   raise SystemExit(f"spec {SPEC}: BUILD {BUILD_ID:#x} CAL_VERSION {CAL_VERSION}: no proof profile. Build 12 means spec "
                    "2.6.4 (CAL_VERSION 8, the w_op FIR, the feed-forward clamp, the slew monitor SLEW_MON); 2.6.3, "
@@ -186,7 +186,7 @@ if R261:   # proof/criteria_264_restatement.md T1 (the 2.6.3 T1 run set, pins fo
   NEG_DIR = os.environ.get("WP8_NEG_DIR", os.path.join(HERE, "out", "neg264"))
   STACK_WINDOW = os.path.join(HERE, "stack_window_264.json")
 if R28:    # criteria_28.md U1/U2: the 2.6.4 run set with the 2.8 pins
-  PRIMARY = "cal_target_r9b"   # owner approval 2026-12-10 (spec29 confirmed_cals.DECISION_28)
+  PRIMARY = "cal_target_r9b"   # owner approval 2026-12-10 (spec30 confirmed_cals.DECISION_28)
   FULL = tuple(re.findall(r'^  "(cal_target_r9\w*)": DECISION', _DEC[:_DEC.index("\n}")], re.M))
   NEG_DIR = os.environ.get("WP8_NEG_DIR", os.path.join(HERE, "out", "neg29" if R29 else "neg28"))
   STACK_WINDOW = os.path.join(HERE, "stack_window_29.json" if R29 else "stack_window_28.json")

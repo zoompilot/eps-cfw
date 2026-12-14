@@ -11,7 +11,7 @@ Custom firmware for the power steering unit in the 2022-2025 Mazda CX-5. It adds
 [zoompilot](https://github.com/zoompilot/zoompilot): openpilot sends the angle it wants, and the steering unit holds
 it. The stock torque steering is untouched. With normal openpilot messages it behaves exactly like stock.
 
-**This is experimental.** Testers now drive it on their cars, under supervision, as V3 and V4. That doesn't make it
+**This is experimental.** Testers now drive it on their cars, under supervision, as V3, V4 and V5. That doesn't make it
 finished or safe: flashing steering firmware can leave you without power steering, and the firmware can still be wrong.
 You carry the risk; it ships with no warranty.
 
@@ -21,11 +21,14 @@ You carry the risk; it ships with no warranty.
 
 | Version | Spec revision | BUILD | Calibration | Image sha256 |
 |---|---|---|---|---|
-| **V4** | 2.9 | `0x11` | `cal_target_r9b` (CAL_ID `0x13B7`) | `36e29edb8c8a40b88a72fc0e3fbabe7dce34034f7f252dcaa83eb67aa4eb6ce8` |
+| **V5** | 3.0 | `0x12` | `cal_target_r9b` (CAL_ID `0x13B7`) | `b882d078ce1278b87d2cbbb293ca820353bfd026c311e913e1c6791d5bd55746` |
+| V4 | 2.9 | `0x11` | `cal_target_r9b` (CAL_ID `0x13B7`) | `36e29edb8c8a40b88a72fc0e3fbabe7dce34034f7f252dcaa83eb67aa4eb6ce8` |
 | V3 | 2.8 | `0x10` | `cal_target_r9b` (CAL_ID `0x13B7`) | `040128a6ae9e0d43a43f2aac51cb79b06d0e89455cae61b4526b1cbee01bf3eb` |
 
-This repository builds V4. V4 keeps V3's calibration and changes how the firmware hands over to the driver (see
-`DECISIONS.md`). Older revisions are in the git history.
+This repository builds V5. V5 keeps the V3/V4 calibration and every limit value. It uses the full stock torque limit
+when the wheel stalls at low speed (V4 could stop at 30-75% of it), falls back faster after such a stall, latches the
+reference on the averaged steering angle sensor, and reports AT_LIMIT in telemetry layout 5 (see
+`spec30/protocol_m1.md`, revision 3.0). Older revisions are in the git history.
 
 ## Which unit
 
@@ -59,7 +62,7 @@ python3 tools/check_clean.py "$EPS_STOCK_IMAGE"
 - **It checks itself.** If the wheel doesn't follow the output the way a working column should, it stops steering
   (`TRACK_FAULT`). A separate monitor stops it if the output ever moves faster than stock's slew (`SLEW`).
 
-The full protocol is in `spec29/protocol_m1.md`.
+The full protocol is in `spec30/protocol_m1.md`.
 
 ## Build it
 
@@ -75,18 +78,18 @@ You should get exactly these bytes:
 
 | Output | sha256 |
 |---|---|
-| `cave.bin` | `f4a8a6fa611829782abcdda539e9a0df8e7c51b96190a022ce56d6752ef44c35` |
-| `cave.elf` | `762eb4136743984a596570738cff9edbb6a1bec38a4734061b06d17999c8d8ef` |
-| image, `cal_target_r9b` | `36e29edb8c8a40b88a72fc0e3fbabe7dce34034f7f252dcaa83eb67aa4eb6ce8` |
+| `cave.bin` | `55a28bce28dec0431306037727561f7199c225e9835d8bcb95abfa2c3b122581` |
+| `cave.elf` | `2805fdce4360e13ca57ff001b85cbacb03b682e7f0ba8a2fc0a9b1d722032be2` |
+| image, `cal_target_r9b` | `b882d078ce1278b87d2cbbb293ca820353bfd026c311e913e1c6791d5bd55746` |
 
-The `--test` image is byte for byte the V4 car image. `--for-car` refuses to build until the image has a proof stamp
+The `--test` image is byte for byte the V5 car image. `--for-car` refuses to build until the image has a proof stamp
 and a signed-off decision.
 
 You need:
 
 | Variable | What |
 |---|---|
-| `EPS_SPEC_DIR` | `spec29` in this repo (spec revision 2.9). Always set it. |
+| `EPS_SPEC_DIR` | `spec30` in this repo (spec revision 3.0). Always set it. |
 | `EPS_STOCK_IMAGE` | your own stock backup |
 | `SH_TC` | an sh-elf gcc and binutils install |
 | `SH2A_EMU` | the `sh2a_emu` folder of [zoompilot/sh2a-eps-emu](https://github.com/zoompilot/sh2a-eps-emu) at `ead92b4`. The builder's review step uses it, and so does every emulator run. |
@@ -97,8 +100,8 @@ The optional ones are listed in `env.example.sh`. Without `EPS_LISTING`, `EPS_FI
 ## Test it
 
 ```
-cd spec29 && python3 -m pytest -n 10 tests            # every older revision's tests, on the 2.9 code
-cd spec29 && REV27=1 python3 -m pytest -n 10 tests    # revision 2.9 itself
+cd spec30 && python3 -m pytest -n 10 tests            # every older revision's tests, on the 3.0 code
+cd spec30 && REV27=1 python3 -m pytest -n 10 tests    # revisions 2.9 and 3.0
 cd builder && python3 -m pytest -n 10 test_build_m1.py
 cd flash_driver && python3 build.py && shasum -a 256 -c SHA256SUMS && python3 sim_driver.py
 ```
@@ -113,6 +116,11 @@ recordings. A public checkout can't issue a stamp: proof 8.10 runs study scripts
 (`EPS_STUDY_DIR`), and the P0 identity check compares against older images that aren't built here.
 
 ## Where it stands
+
+V5 (`b882d078`) passed the spec suites, the emulator equivalence runs and the builder's checks, and has an owner
+release decision for tester driving. With the 3.0 additions switched off it reproduces every 2.9 golden, so the V4
+proofs carry over except for the new stall term and fast fall, which were checked in closed loop on 25 column models
+and on replays of seven tester drives. The full `proof/run_all.sh` stamp has not been re-run for V5.
 
 V4 (`36e29edb`) passed every proof in `proof/criteria_29.md`, has a proof stamp, and has an owner release decision.
 

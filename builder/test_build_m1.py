@@ -8,7 +8,7 @@ See the LICENSE.md file in the root directory for more details.
 WP7 part C: negative controls for build_m1.py, plus one positive build and the determinism check.
 
   python3 -I test_build_m1.py [-v]        (env WP7_CAVE_DIR overrides the cave snapshot; default ../firmware/out/cave)
-  pytest -n 10 test_build_m1.py           (EPS_SPEC_DIR = spec29)
+  pytest -n 10 test_build_m1.py           (EPS_SPEC_DIR = spec30)
 
 Every negative control asserts the exact check id that refuses, and that no image file was written. Mutated stock
 images and caves live under out/tests/ (git-ignored). A mutated stock image is a different image, so those tests pin
@@ -29,7 +29,7 @@ sys.path.insert(0, HERE)
 import build_m1 as B  # noqa: E402
 
 CAVE = os.environ.get("WP7_CAVE_DIR", os.path.join(os.path.dirname(HERE), "firmware", "out", "cave"))   # firmware/build.sh
-SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(B.EA, "spec29"))
+SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(B.EA, "spec30"))
 TMP = os.path.join(HERE, "out", "tests")
 CAL = "cal_first_drive"
 # revision 2.8 (proof/criteria_28.md): the only calibration confirmed for the 2.8 block is cal_target_r9b; the 2.5 / 2.6

@@ -39,7 +39,7 @@ import types
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 EA = os.path.abspath(os.path.join(HERE, "..", ".."))
-SPEC = os.path.join(EA, "spec29")   # revision 2.9 copy of verify/closedloop87_28 (criteria_29 U1: same thresholds, 2.9 pins)
+SPEC = os.path.join(EA, "spec30")   # revision 2.9 copy of verify/closedloop87_28 (criteria_29 U1: same thresholds, 2.9 pins)
 if os.path.abspath(os.environ.get("EPS_SPEC_DIR", "")) != SPEC:
   raise SystemExit(f"EPS_SPEC_DIR must be {SPEC}")
 R4 = os.path.join(EA, "control", "rev4")

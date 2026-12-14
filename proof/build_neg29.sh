@@ -9,12 +9,12 @@
 # every control of firmware/neg/apply.py (research pin neg_apply_3e3a7980.py) whose edit applies to the 2.9 sources,
 # each by build_neg.sh. A control whose anchor no longer occurs in the 2.9 sources (the code it mutates was removed in
 # 2.7 to 2.9) is not built; it is listed in NOT_APPLICABLE.txt with the reason, and the suite reports the list. Builds
-# only; runs nothing. Needs SH_TC and EPS_SPEC_DIR (spec29).
+# only; runs nothing. Needs SH_TC and EPS_SPEC_DIR (spec30).
 #   build_neg29.sh [PARALLEL]       (PARALLEL defaults to 3)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 EA=$(dirname "$HERE")
-: "${EPS_SPEC_DIR:?set EPS_SPEC_DIR to spec29}" "${SH_TC:?set SH_TC}"
+: "${EPS_SPEC_DIR:?set EPS_SPEC_DIR to spec30}" "${SH_TC:?set SH_TC}"
 grep -q "^REV29 = True" "$EPS_SPEC_DIR/consts.py" || { echo "EPS_SPEC_DIR is not spec 2.9"; exit 2; }
 SRC=$EA/firmware/cave
 APPLY=$EA/firmware/neg/apply.py

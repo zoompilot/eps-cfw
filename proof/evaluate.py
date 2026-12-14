@@ -38,7 +38,7 @@ os.environ["EPS_SPEC_DIR"] = S.SPEC
 with contextlib.redirect_stderr(io.StringIO()):
   import analyze21 as A21  # noqa: E402
   import analyze25 as A25  # noqa: E402
-import cal_sources as CS  # noqa: E402  (spec29, on sys.path through cavemu)
+import cal_sources as CS  # noqa: E402  (spec30, on sys.path through cavemu)
 C, AR = A21.C, A21.A
 FW_STOCK = os.path.join(S.FW, "results", "p3")
 STATE6 = {"279": 36.496, "cx5_0": 19.668}
@@ -583,8 +583,8 @@ def p82(X):
     # criteria_28.md U1 with the owner's ruling of 2026-12-11: the 2.8 list lives proof-side for this revision
     # (proof/negative_controls_28.py; it moves into spec27 at the next full rerun). An uncaught mutant passes only if it
     # is listed there (equivalent, or a recorded deviation) AND its direct tests in proof/test_neg28_direct.py pass.
-    # 2.9 (criteria_29 U1): the list is spec29/negative_controls.py (EQUIVALENT_29, DEVIATIONS_29, DIRECT_TESTS_29) and
-    # the tests spec29/tests/test_neg_direct.py
+    # 2.9 (criteria_29 U1): the list is spec30/negative_controls.py (EQUIVALENT_29, DEVIATIONS_29, DIRECT_TESTS_29) and
+    # the tests spec30/tests/test_neg_direct.py
     if S.R29:
       import importlib.util as ilu
       _sp = ilu.spec_from_file_location("nc29_list", os.path.join(S.SPEC, "negative_controls.py"))
@@ -2140,7 +2140,7 @@ def p810_dir(X, d):
   if os.path.exists(p):
     s = open(p).read()
     m = re_.search(r"(\d+) passed", s)
-    ck["T8/T10/T13 spec29 tests pass in full (incl. gate edge, kept trip count)"] = (
+    ck["T8/T10/T13 spec30 tests pass in full (incl. gate edge, kept trip count)"] = (
       s.rstrip().endswith("exit 0") and bool(m) and " failed" not in s and " error" not in s)
     info["spec tests"] = (re_.findall(r"^=+ (.*) =+$", s, re_.M) or [""])[-1]
   else:

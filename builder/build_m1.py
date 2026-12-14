@@ -332,7 +332,7 @@ class Build:
     # revision 2.8: the 2.7 block layout (consts.REV27_LAYOUT) leaves 21 CAL_DEFAULT fields and the derived words
     # consts.DEAD_27_DERIVED out of the block; 5.5, 5.8 and 5.9 compare only what the block carries. False for every
     # spec before 2.8, whose checks are unchanged.
-    self.r28 = (C.BUILD_ID in (0x10, 0x11) and C.CAL_VERSION == 12 and getattr(C, "R_TRACK_FAULT", None) == 15
+    self.r28 = (C.BUILD_ID in (0x10, 0x11, 0x12) and C.CAL_VERSION == 12 and getattr(C, "R_TRACK_FAULT", None) == 15
                 and getattr(C, "REV27_LAYOUT", False) is True)
     if self.a.wp6_review is None:   # firmware/review is the review of the 2.9 cave (research pin wp6_review_29_f4a8a6fa)
       self.a.wp6_review = DEF_REVIEW
@@ -1562,7 +1562,7 @@ def parse_args(argv=None):
   g.add_argument("--test", action="store_true")
   g.add_argument("--for-car", action="store_true")
   ap.add_argument("--out")
-  ap.add_argument("--spec", default=os.environ.get("EPS_SPEC_DIR") or os.path.join(EA, "spec29"),
+  ap.add_argument("--spec", default=os.environ.get("EPS_SPEC_DIR") or os.path.join(EA, "spec30"),
                   help="spec folder (spec = 2.1, spec22, spec23); default EPS_SPEC_DIR, else eps_angle/spec")
   ap.add_argument("--listing", default=DEF_LISTING)
   ap.add_argument("--fix-checksums", default=DEF_FIXCHK)

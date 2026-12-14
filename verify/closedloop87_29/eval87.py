@@ -8,7 +8,7 @@ WP8 proof 8.7 evaluator: applies proof/criteria.md "8.7 closed loop, 2.5.3" (wit
 image (verify/closedloop87/out/<image sha256>/*.jsonl). The expected run list is re-enumerated from run87.jobs, so a
 missing run is reported, never skipped. Writes out/<sha>/eval87.json and prints a summary.
 
-usage: EPS_SPEC_DIR=<spec29> python3 eval87.py CAL   (revision 2.9 copy of closedloop87_28, criteria_29 U1)
+usage: EPS_SPEC_DIR=<spec30> python3 eval87.py CAL   (revision 2.9 copy of closedloop87_28, criteria_29 U1)
 
 Amendment N6W (criteria.md, adopted 2026-12-08, owner: "Accept stricter test"): the C5 negative control in the verdict
 is N6W (run87 group neg, nc "N6W"), in place of N6. N6 as written is reported under "N6_as_written_information_only"

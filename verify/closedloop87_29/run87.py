@@ -11,7 +11,7 @@ construction as r5's re-derived schedule (kpo = kp / kd), taken from the image's
 image in rev4's Loop2 on a family_v3 member (cl87lib). Each finished run is appended as one JSON line to
 out/<image sha256>/<group>.jsonl (metrics only, no series), so a stopped run keeps what it did.
 
-usage: EPS_SPEC_DIR=<spec29> python3 run87.py CAL GROUP[,GROUP...] [NPROC]
+usage: EPS_SPEC_DIR=<spec30> python3 run87.py CAL GROUP[,GROUP...] [NPROC]
   groups: neg neg2 neg3_10 negx c1syn pulse c5 c3 held   (NPROC default 2: the brief's emulator-process limit)
   proposed (opt-in): prop_n5m (proof/criteria_264_amendment_N5M_PROPOSED.md)
 

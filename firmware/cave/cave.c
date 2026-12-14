@@ -563,7 +563,8 @@ NOINLINE int32_t state_ok(void) {
          -TGT_ACC_BOUND <= t && t <= TGT_ACC_BOUND &&
          -REF_M16_BOUND <= m && m <= REF_M16_BOUND &&
          0 <= ST->gh && ST->gh <= Q16 &&   /* revision 2.7 */
-         ST->tc_ctr <= TC_CTR_BOUND && ST->tcf <= 3 && ST->tc_trips <= TC_TRIPS_MAX && ST->dr_ctr <= DR_N;                                                /* revision 2.8 */
+         ST->tc_ctr <= TC_CTR_BOUND && ST->tcf <= 3 && ST->tc_trips <= TC_TRIPS_MAX && ST->dr_ctr <= DR_N &&
+         iabs(ST->stall_s, 0x7FFFFFFF) <= CAL_S32(CAL_d_max) && ST->s_fall <= 1;   /* revision 3.0 */                                                /* revision 2.8 */
 }
 
 /* A state word outside its invariant: slot 0 at once, disarmed, reason 13, magic cleared (block re-initialised on the
@@ -712,8 +713,17 @@ NOINLINE int32_t stage_feedback(const struct tick_in *in, int32_t *theta_a) {
     int32_t agree = abs_ok && sas_ok && still && iabs(-m_abs - sas, 0x7FFFFFFF) <= CAL_S32(CAL_latch_tol16);
     int32_t n = agree ? imin(ST->latch_ctr + 1, 255) : 0;
     ST->latch_ctr = (uint8_t)n;
+    /* revision 3.0 (F1): SAS - (-m_abs) summed over the first LATCH_AVG_N agreeing ticks; on the latch theta is set
+     * to -m_abs plus its rounded mean (no mean with latch_ticks < LATCH_AVG_N) */
+    int32_t ls = ST->latch_sum;
+    if (agree && n <= LATCH_AVG_N) {
+      ls = (n > 1 ? ls : 0) + sas + m_abs;
+      ST->latch_sum = (int16_t)ls;
+    }
     if (n >= CAL_S32(CAL_latch_ticks)) {
-      ST->ref_m16 = m_rel - m_abs;
+      int32_t mean = 0;
+      if (n >= LATCH_AVG_N) mean = rtz(ls + (ls >= 0 ? (LATCH_AVG_N >> 1) : -(LATCH_AVG_N >> 1)), LATCH_AVG_SHIFT);
+      ST->ref_m16 = m_rel - m_abs + mean;
       ST->ref_latched = 1;
       ST->mm_ctr = 0;
       ST->dr_ctr = 0;
@@ -828,6 +838,8 @@ NOINLINE void reset_loop(int32_t theta_ok, int32_t theta_a, int32_t m) {
   ST->hands = 0;
   ST->hand_ctr = 0;
   ST->h_ctr = 0;
+  ST->stall_s = 0;               /* revision 3.0 */
+  ST->s_fall = 0;
   ST->tc_ctr = 0;              /* revision 2.8 */
   ST->tcf = 0;
   for (int32_t k = 0; k < WOP_NH; k++) ST->wop_h[k] = (int16_t)m;   /* revision 2.6.2: history primed (spec wop_reset) */
@@ -1122,22 +1134,43 @@ NOINLINE int32_t stage_loop(struct tick_in *in, int32_t theta_a, int32_t c_a, in
    * (d ^ dr) < 0 is "d of the other sign" (d = 0 gives 0 either way) */
   int32_t dr, ast = stage_assist(in, theta_a, ra, c_a, &dr);
   if (ast && (dr > 0 ? d < 0 : d > 0)) d = 0;   /* not (d ^ dr) < 0: gcc emits div0s for it */
-  ST->d_pre = d;
   int32_t dlim = in->dlim;
+  int32_t tk = taper(theta_a);
+  *taper_k = tk;
+  int32_t t_abs = iabs(in->driver_t, S16_SYM);
+  /* revision 3.0 (F2, spec stall_term): S fills the gap to dlim in a stall, 0 <= sg x S <= dlim - sg x D */
+  int32_t sg = e > 0 ? 1 : (e < 0 ? -1 : 0);
+  int32_t free_ok = t_abs <= CAL_S32(CAL_t_freeze) && ST->g_auth >= Q16 && ST->gh >= Q16 && !ST->law_latched && !ast &&
+                    tk >= Q16;
+  int32_t sv = ST->stall_s;
+  if (sg == 0 || !free_ok || sv * sg < 0) {
+    sv = 0;
+  } else {
+    int32_t ws = sg > 0 ? CAL_S32(CAL_w_ref_max) : -CAL_S32(CAL_w_ref_max);
+    if (iabs(w_op, 0x7FFFFFFF) <= STALL_W && iabs(e, 0x7FFFFFFF) >= STALL_E_A && w_ref == ws) {
+      sv = sv + sg * STALL_STEP;
+    } else {
+      sv = sg * imax(0, sv * sg - STALL_DECAY);
+    }
+    sv = sg * imin(sv * sg, imax(0, dlim - sg * d));
+  }
+  ST->stall_s = (int16_t)sv;
+  if (sv != 0) ST->s_fall = 1;
+  d = d + sv;
+  ST->d_pre = d;
   int32_t d_sat = ssat(d, dlim);
   if (d_sat != d) {
     set_flag(ID_D_SAT);
     if (in->stock_binds) set_flag(ID_STOCK_CLIP);
   }
-  int32_t tk = taper(theta_a);
-  *taper_k = tk;
-  int32_t t_abs = iabs(in->driver_t, S16_SYM);
   /* revision 2.6: directional saturation freeze (no sat_last term) */
   int32_t sat_out = (d > dlim && e > 0) || (d < -dlim && e < 0);
   int32_t frozen = t_abs > CAL_S32(CAL_t_freeze) || ST->g_auth < Q16 || iabs(v, 0x7FFFFFFF) > CAL_S32(CAL_v_freeze_q8) ||
                    sat_out || taper_freezes(tk, d_sat, theta_a) || ST->law_latched ||
                    ST->gh < Q16 ||   /* revision 2.7: frozen while H holds the gain below full (previous tick's gh) */
-                   ast;              /* revision 2.8: and while an assisting hand carries the wheel */
+                   ast ||            /* revision 2.8: and while an assisting hand carries the wheel */
+                   sv != 0;          /* revision 3.0: and while the stall term is on (at the limit) */
+  if (sat_out || sv != 0) set_flag(ID_AT_LIMIT);   /* revision 3.0 (F4) */
   int32_t i = ST->i_q16;
   if (!frozen) i = i + ssat(mul_shr0(interp(CAL_ki_q16, v_raw), ssat(e, E_INT_SAT)), CAL_S32(CAL_i_step_max_q16));
   /* revision 2.6: |I| <= min(i_max(v), dlim) on every steering tick, frozen or not */
@@ -1250,13 +1283,15 @@ NOINLINE int32_t stage_output(const struct tick_in *in, int32_t d, int32_t gain,
    * strictly against it, the slot falls toward max(s_req, 0) (mirrored) by up to rl_rel_slot, never slower than the
    * rate limit and never further past 0 than it */
   int32_t tm = in->driver_t;
-  if (ST->gh < Q16 || ((ST->tcf & 1) && ((tm > 0 && sp_ < 0) || (tm < 0 && sp_ > 0)))) {
+  /* revision 3.0: also after a stall (s_fall), until the slot has caught up with the request */
+  if (ST->gh < Q16 || ((ST->tcf & 1) && ((tm > 0 && sp_ < 0) || (tm < 0 && sp_ > 0))) || ST->s_fall) {
     int32_t rr = ST->rl_rel_slot;
     if (sp_ > 0 && s_req < sp_) s = imin(s, imax(imax(sp_ - rr, s_req), 0));
     else if (sp_ < 0 && s_req > sp_) s = imax(s, imin(imin(sp_ + rr, s_req), 0));
   }
   ST->sat_last = (s != s_req) ? 1 : 0;
   if (s != s_req) set_flag(ID_RL_ACTIVE);
+  else ST->s_fall = 0;
   return s;
 }
 

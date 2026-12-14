@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FW = os.path.dirname(HERE)
 # EPS_SPEC_DIR if set (revision 2.3: eps_angle/spec23), else the sibling "spec". Every harness imports the spec
 # through this module, so this is the one switch for proofs 1-3; SPEC_ID goes into every result header.
-SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(os.path.dirname(FW), "spec29"))
+SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(os.path.dirname(FW), "spec30"))
 sys.path.insert(0, SPEC)
 sys.path.insert(0, os.path.join(SPEC, "tests"))
 import angle_ref_mazda as A  # noqa: E402

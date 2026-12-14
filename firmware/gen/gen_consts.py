@@ -24,7 +24,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 FW = os.path.dirname(HERE)
 # The spec directory: EPS_SPEC_DIR if set (revision 2.3 lives in eps_angle/spec23), else the sibling "spec".
-SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(os.path.dirname(FW), "spec29"))
+SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(os.path.dirname(FW), "spec30"))
 sys.path.insert(0, SPEC)
 import consts as C  # noqa: E402
 sys.path.insert(0, HERE)
@@ -46,9 +46,9 @@ assert (getattr(C, "REV27_LAW", False) is True and getattr(C, "REV27_LAYOUT", Fa
         and C.RL_RELEASE_D_MAX == 8 and C.R_SLEW == 14 and not hasattr(C, "YIELD_TX_K")
         and C.STATE_FIELDS.get("mon_slot") == (0x086, "s16") and C.STATE_FIELDS.get("mon_cmp") == (0x088, "u16")
         and "yld" not in C.STATE_FIELDS and C.STATE_FIELDS.get("hands") == (0x0A4, "u8")
-        and C.STATE_FIELDS.get("hand_ctr") == (0x0A5, "u8") and C.STATE_USED == 0x0B8 and C.STATE_FIELDS.get("dr_ctr") == (0x0B4, "u8") and (C.DR_N, C.DR_ADD16, C.TC_HOLD_T) == (250, 24, 384) and C.STATE_FIELDS.get("tc_ctr") == (0x0B0, "u16") and C.STATE_FIELDS.get("tcf") == (0x0B2, "u8") and C.R_TRACK_FAULT == 15 and C.TC_CTR_BOUND == 251 and C.TC_TRIPS_MAX == 2 and C.STATE_FIELDS.get("tc_trips") == (0x0B3, "u8") and C.STATE_FIELDS.get("tk") == (0x1FC, "u8") and C.STATE_FIELDS.get("tk_cmp") == (0x1FD, "u8") and C.TK_KEEP_OFF == 0x1FC and C.GATE_TOL16 == 36 and "tc_st" not in C.STATE_FIELDS and C.TC_BAND_A == (3200, 1600, 800, 480, 320, 240) and C.TC_STALL_A == (0, 6400, 960, 544, 544, 480) and (C.TC_FRAC_Q8, C.TC_KW, C.TC_V0, C.TC_W, C.AST_DB) == (179, 2, 12, 16, 480) and C.STATE_FIELDS.get("blend") == (0x0A8, "s32") and C.STATE_FIELDS.get("gh") == (0x0AC, "s32")
+        and C.STATE_FIELDS.get("hand_ctr") == (0x0A5, "u8") and C.STATE_USED == 0x0BC and "rhold" not in C.STATE_FIELDS and C.STATE_FIELDS.get("s_fall") == (0x0B5, "u8") and C.STATE_FIELDS.get("stall_s") == (0x0B6, "s16") and C.STATE_FIELDS.get("latch_sum") == (0x0B8, "s16") and C.REV30 is True and (C.STALL_W, C.STALL_E_A, C.STALL_STEP, C.STALL_DECAY, C.LATCH_AVG_SHIFT) == (80, 800, 8, 32, 4) and C.ID_AT_LIMIT == 8 and C.STATE_FIELDS.get("dr_ctr") == (0x0B4, "u8") and (C.DR_N, C.DR_ADD16, C.TC_HOLD_T) == (250, 24, 384) and C.STATE_FIELDS.get("tc_ctr") == (0x0B0, "u16") and C.STATE_FIELDS.get("tcf") == (0x0B2, "u8") and C.R_TRACK_FAULT == 15 and C.TC_CTR_BOUND == 251 and C.TC_TRIPS_MAX == 2 and C.STATE_FIELDS.get("tc_trips") == (0x0B3, "u8") and C.STATE_FIELDS.get("tk") == (0x1FC, "u8") and C.STATE_FIELDS.get("tk_cmp") == (0x1FD, "u8") and C.TK_KEEP_OFF == 0x1FC and C.GATE_TOL16 == 36 and "tc_st" not in C.STATE_FIELDS and C.TC_BAND_A == (3200, 1600, 800, 480, 320, 240) and C.TC_STALL_A == (0, 6400, 960, 544, 544, 480) and (C.TC_FRAC_Q8, C.TC_KW, C.TC_V0, C.TC_W, C.AST_DB) == (179, 2, 12, 16, 480) and C.STATE_FIELDS.get("blend") == (0x0A8, "s32") and C.STATE_FIELDS.get("gh") == (0x0AC, "s32")
         and "law_latch_n" not in C.CAL_OFFSETS and "law_hi" not in C.CAL_OFFSETS and C.HAND_OVER_TICKS == 350
-        and C.CAL_VERSION == 12 and C.LAYOUT_VERSION == 4 and C.BUILD_ID == 0x11
+        and C.CAL_VERSION == 12 and C.LAYOUT_VERSION == 5 and C.BUILD_ID == 0x12
         and C.KNOT_TABLES[-3:] == ("ffcap_d", "kv_q16", "ast_a")
         and C.PAGE_SEQ == (C.PAGE_LOOP, C.PAGE_MOTOR, C.PAGE_LAW, C.PAGE_LOOP, C.PAGE_MOTOR, C.PAGE_LAW, C.PAGE_SPEED, C.PAGE_IDENT)
         and not any(k in C.CAL_OFFSETS for k in C.DEAD_28_SCALARS + C.DEAD_28_TABLES + C.DEAD_28_YLD) and C.STEER_WORDS[-3:] == ("law_stock_n", "tc_n", "ast_t") and C.CAL_BOUNDS["h_dmin"][:2] == (0, 64) and C.CAL_BOUNDS["law_stock_n"][:2] == (1, 350) and C.STATE_FIELDS.get("h_ctr") == (0x0A6, "u8")
@@ -64,7 +64,7 @@ assert (getattr(C, "REV27_LAW", False) is True and getattr(C, "REV27_LAYOUT", Fa
         and C.CAL_ADDR == 0x4F00C and C.CAL_LENGTH == 4084 and C.CAL_ADDR + C.CAL_LENGTH + C.CAL_RESERVE == C.CAVE_END + 1
         and C.STATE_SIZE == 0x200 and "permit" in C.STATE_FIELDS and "range_ix" in C.STATE_FIELDS
         and hasattr(C, "SEED_BASE") and hasattr(C, "IO_WORDS") and C.SCRUB_HALFWORDS == 64), \
-  f"{SPEC} is not spec revision 2.7 trial; the cave sources are 2.7 (BUILD 0x0D; set EPS_SPEC_DIR to the trial's spec27)"
+  f"{SPEC} is not spec revision 2.7 trial; the cave sources are 3.0 (BUILD 0x12; set EPS_SPEC_DIR to spec30)"
 SPEC_SHA = hashlib.sha256(open(os.path.join(SPEC, "consts.py"), "rb").read()).hexdigest()
 
 IMG = os.environ.get("EPS_STOCK_IMAGE", "")   # your own stock image backup (read only)
@@ -298,7 +298,7 @@ def main():
   a("/* ---- wire protocol M1 and telemetry layout 4 ---- */")
   for nm in ("ADDR_FB_FAST", "ADDR_FB_SLOW", "REQ_ZERO", "MARKER", "MODE_STANDBY", "MODE_DRIVE", "TX_FAST_PERIOD",
              "CTR_RESTART", "FB_RUNNING", "FB_REF_LATCHED", "FB_ARMED", "FB_FAULT", "ID_D_SAT", "ID_RL_ACTIVE",
-             "ID_STOCK_CLIP", "ID_AUTH_CLIP", "ID_SHAPER_CLAMP", "ID_TGT_CLAMP", "ID_BYTE1_MASK", "PAGE_IDENT", "PAGE_LAW", "PAGE_LOOP", "PAGE_MOTOR",
+             "ID_STOCK_CLIP", "ID_AUTH_CLIP", "ID_AT_LIMIT", "ID_SHAPER_CLAMP", "ID_TGT_CLAMP", "ID_BYTE1_MASK", "PAGE_IDENT", "PAGE_LAW", "PAGE_LOOP", "PAGE_MOTOR",
              "PAGE_TBAR", "PAGE_SPEED", "CTR_RESTART_FRAMES"):
     d(nm, getattr(C, nm))
   n_pages = len(C.PAGE_SEQ)
@@ -315,7 +315,8 @@ def main():
   for nm in ("A_PER_M16", "A_PER_TGT", "Q16", "Q8", "S16_SYM", "GINV_SHIFT", "SLOT_SHIFT", "FLAG_WOP_LPF", "WOP_FIR_SHIFT",
              "WOP_NH", "E_INT_SAT", "FLAG_FF_CAP", "N_SPD",
              "ROW_LEN", "LAW_MIN_GAP", "RELEASE_BOUND_TICKS", "SPEED_SLEW_DN_Q15", "SPEED_SLEW_UP_Q15", "UDIV24_MAX",
-             "RL_Q10_MAX", "RL_RELEASE_D_MAX", "MON_G_MIN", "MON_G_MAX", "MON_LIM", "BLEND_BOUND", "HAND_OVER_TICKS", "TC_CTR_BOUND", "TC_TRIPS_MAX", "TK_KEEP_OFF", "GATE_TOL16", "DR_N", "DR_ADD16", "TC_HOLD_T", "TC_FRAC_Q8", "TC_KW", "TC_V0", "TC_W", "AST_DB"):
+             "RL_Q10_MAX", "RL_RELEASE_D_MAX", "MON_G_MIN", "MON_G_MAX", "MON_LIM", "BLEND_BOUND", "HAND_OVER_TICKS", "TC_CTR_BOUND", "TC_TRIPS_MAX", "TK_KEEP_OFF", "GATE_TOL16", "DR_N", "DR_ADD16", "TC_HOLD_T", "TC_FRAC_Q8", "TC_KW", "TC_V0", "TC_W", "AST_DB",
+             "STALL_W", "STALL_E_A", "STALL_STEP", "STALL_DECAY", "LATCH_AVG_SHIFT", "LATCH_AVG_N"):
     d(nm, getattr(C, nm))
   # revision 2.6.2: the w_op FIR's weights (rodata int8_t[WOP_NH + 1]; each fits s8, they sum to 2^WOP_FIR_SHIFT)
   assert len(C.WOP_FIR_W) == C.WOP_NH + 1 and all(0 < w < 128 for w in C.WOP_FIR_W)

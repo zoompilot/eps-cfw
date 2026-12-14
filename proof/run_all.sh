@@ -12,7 +12,7 @@
 # usage: proof/run_all.sh CAL [--jobs N] [--force]      e.g. proof/run_all.sh cal_target_r9b
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-export EPS_SPEC_DIR=${EPS_SPEC_DIR:-$(dirname "$HERE")/spec29}
+export EPS_SPEC_DIR=${EPS_SPEC_DIR:-$(dirname "$HERE")/spec30}
 export PYTHONDONTWRITEBYTECODE=1
 cal=${1:?usage: run_all.sh CAL}; shift
 python3 -I "$HERE/suite.py" "$cal" "$@" || exit $?

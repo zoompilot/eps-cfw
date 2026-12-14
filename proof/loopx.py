@@ -71,7 +71,7 @@ if _bid and int(_bid.group(1), 0) >= 0x0C:
   _r28 = (int(_bid.group(1), 0) == 0x10 and _cv is not None and int(_cv.group(1)) == 12
           and _re.search(r"^R_TRACK_FAULT = 15\b", _ct, _re.M) and _re.search(r"^GATE_TOL16 = 36\b", _ct, _re.M))
   # revision 2.9 (proof/criteria_29.md): BUILD 0x11 with the 2.8 key plus REV29 reads stack_window_29.json
-  _r29 = (int(_bid.group(1), 0) == 0x11 and _cv is not None and int(_cv.group(1)) == 12
+  _r29 = (int(_bid.group(1), 0) in (0x11, 0x12) and _cv is not None and int(_cv.group(1)) == 12
           and _re.search(r"^R_TRACK_FAULT = 15\b", _ct, _re.M) and _re.search(r"^GATE_TOL16 = 36\b", _ct, _re.M)
           and _re.search(r"^REV29 = True\b", _ct, _re.M))
   _r28 = _r28 or _r29

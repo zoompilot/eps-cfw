@@ -9,7 +9,7 @@ See the LICENSE.md file in the root directory for more details.
 
 Condensed from the project's decision log up to spec revision 2.9 (V4, 2026-12-12). Each line is a decision that
 shapes the code here, with the reason or the consequence that was accepted with it. The full history of each
-revision is in `spec29/ERRATA.md`.
+revision is in `spec30/ERRATA.md`.
 
 ## Hard rules
 
@@ -46,7 +46,7 @@ revision is in `spec29/ERRATA.md`.
   at each speed.
 - Calibration only by reflash, one tune per image; the tune is iterated from on-car reports. V3 and V4 use
   `cal_target_r9b` (CAL_ID 0x13B7). The owner confirmed it exactly as given; any changed value needs a new
-  confirmation, and the spec enforces that (`spec29/confirmed_cals.py`).
+  confirmation, and the spec enforces that (`spec30/confirmed_cals.py`).
 - Receiver rules (protocol): a malformed reason-12 frame gives a sticky PROTOCOL refusal; a self-clearing fault stays
   silent for at most 5 s; CAL_INVALID latches on any CAL_INVALID frame. Each fails toward refusing or alerting.
 - A busy telemetry frame gives its counter and page back, so the counter on the wire stays continuous.
