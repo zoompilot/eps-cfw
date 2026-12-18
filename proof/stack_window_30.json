@@ -1,0 +1,12 @@
+{
+ "cave_sha256": "a65aac45a9ea76b8dcece29061f166ce069178d651b1a4710a59c4422b055871",
+ "depth": 376,
+ "seed_depth": 88,
+ "entry_sp": "0xfff8bf78",
+ "window": [
+  "0xfff8be00",
+  "0xfff8bf77"
+ ],
+ "source": "firmware/results25/cost25.json (cost.py on firmware/out/cave, cave a65aac45, revision 3.0; the suite's bare_cost must reproduce it). proof/criteria_30 U2",
+ "time": "2026-12-14"
+}
