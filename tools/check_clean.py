@@ -24,10 +24,13 @@ A file fails if:
        lst    listing columns: on consecutive lines that start with an address, the next 2- or 4-byte hex token
               (the opcode column of a disassembly listing), concatenated across lines
   2. it is binary (holds a NUL byte or is not UTF-8) and 64 KiB or larger.
+A gzip file is checked by what it holds: it is decompressed and the rules above apply to the content (the compressed
+bytes say nothing either way). A gzip file that does not decompress fails.
 Exit 0 only if no file fails. Every hit is printed with the file, the encoding, the offset in the decoded stream and
 the stock address it equals.
 """
 import argparse
+import gzip
 import hashlib
 import os
 import re
@@ -137,6 +140,16 @@ def hit_class(b):
 
 def check_file(path, idx):
   data = open(path, "rb").read()
+  if data[:2] == b"\x1f\x8b":
+    try:
+      inner = gzip.decompress(data)
+    except (OSError, EOFError) as e:
+      return [f"gzip file that does not decompress: {e}"]
+    return [f"in the gzip content: {x}" for x in check_bytes(inner, idx)]
+  return check_bytes(data, idx)
+
+
+def check_bytes(data, idx):
   problems = []
   try:
     text = data.decode("utf-8")
@@ -170,6 +183,8 @@ def selftest(idx):
     "dec.py": ("x = bytes([" + ", ".join(str(c) for c in boot) + "])\n").encode(),
     "lst.txt": "".join(f"{0x49040 + i:08X}  {b[i]:02X}{b[i + 1]:02X}   insn\n" for i in range(0, 20, 2)).encode(),
     "big.bin": bytes(range(256)) * 256 + b"\0",
+    "hex.json.gz": gzip.compress(("{\"x\": \"" + b.hex() + "\"}\n").encode()),
+    "bigbin.gz": gzip.compress(bytes(range(256)) * 256 + b"\0"),
   }
   bad = 0
   with tempfile.TemporaryDirectory() as td:
