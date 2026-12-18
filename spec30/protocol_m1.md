@@ -1,14 +1,33 @@
-# Wire protocol M1, telemetry layout 5: in-EPS angle steering, KSD5 revision 3.0 (draft)
+# Wire protocol M1, telemetry layout 5: in-EPS angle steering, KSD5 revision 3.2 (draft)
 
 Status: specification (WP3 revision 2.5 draft, 2026-12-07). Nothing here has run on a car; nothing here is ready for a
 car. Revisions 2.2-2.4 (spec22/ to spec24/, BUILD 0x04-0x06) stay frozen; this folder is selected with EPS_SPEC_DIR.
+**Revision 3.2** (V5.2, BUILD_ID 0x14, LAYOUT 5; ERRATA.md "Revision 3.2"): no layout or calibration layout change.
+**P1, the THETA trim** (ERRATA N6-N10, owner session sign-off 2026-12-17): the EPS learns SAS - theta on quiet ticks
+at 55 km/h and above (tau 10.08 s, at most 0.05 deg/s, clamped to +-1 deg) and adds it to the law's theta with a
+speed weight k(v) that is exactly 0 at and below 40 km/h and 1 from 55 km/h; the latch, the mismatch and drift
+monitors and the engage gate keep the raw theta. THETA on the wire is the law's (trimmed) theta; page 4 (TRIM, in the
+second LOOP slot) carries the learned trim and LEARN. State words trim_q16 0x0BC, trim_app 0x0C0, trim_learn 0x0C2;
+STATE_USED 0x0C4. The fast feedback frame ("0x6B2" in this document) goes out on **0x219** instead of 0x6B2:
+a standard ID below the panda's radar race holds (extended, base 0x21A) and below most of the bus, where 0x6B2 was the
+lowest-priority ID on it (section 3, "The fast frame's ID"). The cave changes one constant (the checksum's ID) and the
+builder one stock ROM halfword (the transmit ID table, 0x42C78: 0x1AC8 -> 0x0864). 0x6B3 stays. Receivers tell 3.2 from
+3.1 by BUILD on page IDENT and take each build's fast frame on its own ID only (3.1: 0x6B2, 3.2: 0x219); the
+calibration is 3.1's (cal_target_r9c, CAL_ID 0xFA90).
+**Revision 3.1** (V5.1, BUILD_ID 0x13, LAYOUT 5; ERRATA.md "Revision 3.1"): no wire change, no state or calibration
+layout change. The feed-forward is saturated to this tick's dlim as well as A(v); the tracking self-check counts a
+wrong-way push double only beyond the feed-forward's own push away from r, and holds its counter while the slew
+limiter brings the output round toward r; the integrator unwinds 4 times as fast against an opposing error above
+2 deg and is cut to 100 output units when the reference crosses zero faster than v_freeze. Receivers tell 3.1 from
+3.0 by BUILD on page IDENT. Its calibration is cal_target_r9c (CAL_ID 0xFA90, owner session sign-off 2026-12-15);
+cal_target_r9b (0x13B7) is unchanged.
 **Revision 3.0** (V5, BUILD_ID 0x12, LAYOUT 5; calibration unchanged, cal_target_r9b / CAL_ID 0x13B7; design and
 evidence in v5_2026-12-13/PLAN.md): (F1) the reference latches on the SAS mean (section on the angle reference);
 (F2) the stall term S in stage_loop: with the wheel still (|w_op| <= STALL_W), |e| >= STALL_E_A and the outer loop
 out of range (w_ref at sign(e) x w_ref_max), S grows by
 STALL_STEP a tick toward sign(e), else falls by STALL_DECAY; 0 at once on a sign change of e or any hand, gain, latch,
 assist or taper freeze; cut every tick to 0 <= sign(e) x S <= dlim - sign(e) x D, so D + S never passes dlim the way
-of e. D_PRE includes S. The integrator is frozen while S is on. After a stall (s_fall: set while S is on, cleared once the slot equals the request) the slot may fall toward the request at the release step (fall_fast, the slew monitor's toward-0 line). (F4) 0x6B3 byte 1 bit 3 AT_LIMIT. State 0x0B5 s_fall, 0x0B6 stall_s, 0x0B8
+of e. Predictive release (owner 2026-12-14): a tick on which the reference is closing on the wheel (rate c = -sign(e) x v_q8 > 0) and |S| x c x STALL_LEAD (8) >= |e| x 256 x rl_release_d is not a stall, so S decays before the reference reaches the wheel; a slow return (tester Y) keeps S. D_PRE includes S. The integrator is frozen while S is on. After a stall (s_fall: set while S is on, cleared once the slot equals the request) the slot may fall toward the request at the release step (fall_fast, the slew monitor's toward-0 line). (F4) 0x6B3 byte 1 bit 3 AT_LIMIT. State 0x0B5 s_fall, 0x0B6 stall_s, 0x0B8
 latch_sum; STATE_USED 0x0BC. Every limit (d_max, stock table, slew, release) is 2.9's.
 **Revision 2.5** (section 2.7 has all of it; no control-law change): a second hook, the engage-seed routine on literal
 0x48C00, shortens the stock 3.0 s engage debounce after a stop in angle mode only (owner exception, DECISIONS.md
@@ -195,6 +214,9 @@ Worked frames (all from `frames_m1.json`):
   Revision 3.0: on the latch tick THETA is set to -0x431C plus the rounded mean of SAS - (-0x431C) over the first
   LATCH_AVG_N (16) agreeing ticks, so the reference starts on the SAS the host steers by (no mean with
   latch_ticks < 16). latch_tol16 stays the plausibility gate.
+  Revision 3.2 (P1, ERRATA N6): the latch, this cross-check, the drift monitor and the engage gate all read the raw
+  theta (THETA in this paragraph is the raw one). The law, the feed-forward, the stall check, TRACK_FAULT, the reset
+  pin, ASSIST and the taper read theta_law = theta + k(v) x trim. Every unlatched path clears the trim.
 - Gate-to-zero (and law gain 0) write `release(previous slot)`: 0 when `rl_release_d` = 0 (no named calibration uses that; all use a ramp); with
   `rl_release_d` > 0, |slot| falls by exactly `rl_rel_slot` per tick (rl_release_d in slot units, rounded **up**, so
   never slower than calibrated at any G), never changes sign and never grows. CAL_INVALID is always instant.
@@ -618,11 +640,32 @@ the margin that keeps the cave from driving the rack into the stop.
 ## 3. Feedback frames (EPS -> openpilot), layout 4, sent only in angle mode
 
 Payloads are built by the cave into its RAM block (`tx_fast`, `tx_slow`) with a pending bit, and sent by the cave's
-transmit step right after the tick (3.0). Neither ID was seen on bus 0 in the three logged drives [fitted].
+transmit step right after the tick (3.0). Neither 0x6B2 nor 0x6B3 was seen on bus 0 in the three logged drives
+[fitted]; 0x219 in none of the 857 logged routes (below).
+
+**The fast frame's ID** (revision 3.2; ERRATA "Revision 3.2" N1). "0x6B2" names the fast frame throughout this
+document; from BUILD 0x14 it goes out on **0x219** (consts.ADDR_FB_FAST; 3.1 and earlier: 0x6B2, ADDR_FB_FAST_31).
+Why: 0x6B2 and 0x6B3 were the lowest-priority IDs on bus 0, so they waited out every burst, and the panda's radar race
+(extended frames, base ID 0x21A) plus the backlog that drains behind each hold kept 0x6B2 off the bus for 40-50 ms
+(drive 00000200), past the receivers' window. A standard frame with an 11-bit ID at or below 0x21A wins arbitration
+against those holds (the base ID is compared first, and a standard frame wins a tie on the SRR/IDE bits), and one
+below 0x21A also against the radar's own 0x21B-0x21F and everything above. 0x219: absent on bus 0 and bus 2 of every
+car on disk (CX-5 2022+, CX-5 2021 KF, CX-5 KE, Mazda3 2017, CX-9 2016+ Oceania and 2025; 857 routes), from every DBC
+and the module RX tables read so far, and not in the old upstream fingerprints of the Mazda6, CX-8 or the first CX-9;
+0x21A is the race's own base, 0x20A is used (CX-9 PCM). What still outranks it on bus 0: about 26 IDs, about 1330
+frames/s (CX-9: about 1490/s), far from filling the bus, so the frame waits at most for those, not for a hold.
+The ID is the stock transmit table's (0x42C74, ID << 2, read by can_transmit at 0x38C44 on every send): the builder
+changes handle 2's entry, so the same can_transmit call puts 0x219 in mailbox 0x35. Stock sends handle 2 only from
+its CCP measurement sender (0x22108, standstill, CCP key), which on a patched unit therefore also goes out on 0x219.
+**0x6B3 stays**: no receiver deadline on it is shorter than a second (SPEED page timeout 1 s; IDENT is needed once;
+TGT_CLAMP / AT_LIMIT count good frames, so a late one costs nothing), eps_flash reads IDENT on it, and moving it would
+put a second frame per pair above most of the bus. The two frames are separate mailboxes, so a 0x219 can now go out
+before the 0x6B3 of the previous pair; receivers judge every frame on its own (counter, checksum, page), so that
+order is not relied on.
 
 ### 3.0 Transmit path (revision 2.1; WP6 firmware REPORT section 2)
 
-- **Stock driver** [read]: `can_transmit(r4 = handle)` at 0x38AA4. Handle 2 = 0x6B2 (mailbox 0x35, buffer
+- **Stock driver** [read]: `can_transmit(r4 = handle)` at 0x38AA4. Handle 2 = 0x6B2 (3.2: 0x219; mailbox 0x35, buffer
   0xFFF8AB28), handle 1 = 0x6B3 (mailbox 0x36, buffer 0xFFF8AB20); tables 0x42C74 (IDs), 0x42C82 (DLC), 0x42C8C
   (buffer pointers), 0x42E22 (mailboxes). The two mailboxes are dedicated to these handles. The stock sender of both,
   0x22108, is gated by bit 1 of 0xFFF8A87E, settable only through the CCP key 0x55AA at standstill; no frame went out
@@ -650,10 +693,10 @@ transmit step right after the tick (3.0). Neither ID was seen on bus 0 in the th
   0x6B3 counter jumps while the 0x6B2 counter stays continuous). The hand-back writes only ctr_fast, ctr_slow and
   page_ix (state block) and returns before the 0x6B3 buffer copy, so no stock RAM is written that the 2.5.3 step
   would not write [tested: tests/test_rev254.py; emulated: firmware ticks.py, loop.py --m1 refuse].
-  Receivers: a continuous counter can now arrive late (a 0x6B2 that waited in its mailbox carries the values of the
-  tick that built it, and the reused counter goes out on the next pair, 12 ms later than the refused build), and while
-  the mailbox stays busy the counter does not advance at all. Freshness is still judged by arrival age (36 ms),
-  unchanged; a continued counter is still no proof that no frame was lost (3, Counters).
+- **No retry** (revision 3.2; ERRATA "Revision 3.2" N4). A first 3.2 draft rebuilt a handed-back 0x6B2 on the next
+  tick (up to 6 times). With the frame on 0x219 the mailbox stays busy only while frames below 0x219 hold the bus for
+  a whole frame period, which their rate (about 1330 frames/s, 26 IDs) does not reach; bus-off or a missing ACK is not
+  helped by offering the frame again. The 2.5.4 hand-back is the whole rule, as in 3.1.
 - **Writes** on a cave call: the cave writes the buffers 0xFFF8AB20-0xFFF8AB2F (both, 8 bytes each; listed
   explicitly in `consts.ALLOWED_TX_WRITES`); can_transmit writes 0xFFF8A966/A968, its
   own stack frame, mailbox 0x35/0x36 registers and IMASK. Later, outside the call, the confirm path 0x38FE0 sets the
@@ -663,8 +706,8 @@ transmit step right after the tick (3.0). Neither ID was seen on bus 0 in the th
 **Contract.**
 - Both frames go out together on every 3rd cave tick (83.3 Hz at the 4 ms tick) while the cave is called and the last
   good frame was an M1 frame, plus a **closing frame** pair on the tick where ARMED falls, a call gap is predicted or
-  a fault latches (3.3). Absent in stock mode (after its closing frame) and for the whole of a call gap. Absence is
-  normal, not a fault.
+  a fault latches (3.3). Absent in stock mode (after its closing frame) and for the whole of a call gap.
+  Absence is normal, not a fault.
 - **Counters, what a receiver may assume** (revision 2.5, car-port finding 2; replaces "two counter-0 frames per
   restart" as a rule): (a) a run begins with one or more counter-0 frames; the EPS sends two when it can, but a lost
   frame leaves one and every detected call gap restarts the run, so passes slower than 8 ms give an unbounded series of
@@ -689,8 +732,15 @@ transmit step right after the tick (3.0). Neither ID was seen on bus 0 in the th
     fresh;
   - **a jumped frame counts for nothing** (any ctr other than 0 or next(previous)): two continuous frames after it are
     needed before one is fresh. **The first counter ever seen** is treated the same way: it only seeds the sequence;
-  - DRIVE is allowed only while the latest fresh 0x6B2, no older than 3 frame periods (36 ms), shows ARMED = 1,
-    REF_LATCHED = 1, FAULT = 0. ARMED replaces the "5 STANDBY frames with NO_REQUEST" inference (opendbc_port item
+  - **(3.2) each build on its own ID**: once a good IDENT page has named the build, only that build's fast-frame ID
+    counts (BUILD 0x13: 0x6B2, 0x14: 0x219); a frame on the other ID is ignored, a frame on the other ID before any
+    IDENT starts the sequence over (one sequence at a time), and an IDENT page naming a build whose ID differs from the
+    current sequence's drops it. A frame on the wrong ID for its build is never fresh (its checksum, which covers the
+    ID, would not check anyway);
+  - DRIVE is allowed only while the latest fresh 0x6B2 is young enough and shows ARMED = 1,
+    REF_LATCHED = 1, FAULT = 0. Young enough: 3 frame periods (36 ms) up to 3.1; the receivers allow four periods
+    (48 ms, panda MAZDA_ANGLE_FB_MAX_AGE, 2026-12-17), one bus-delayed period of margin over the 12 ms cadence, which
+    3.2 does not change and does not rely on. ARMED replaces the "5 STANDBY frames with NO_REQUEST" inference (opendbc_port item
     6); the hold may stay as an extra. Any good 0x6B2 with ARMED = 0 ends the permission at once;
   - **0x6B3**: LAYOUT 4 on every frame (revision 2.3); pages 6-7 are invalid (page 5 SPEED is new in layout 3); a non-IDENT page must not carry ctr 0, i.e. **the
     first 0x6B3 of a run is page IDENT**, a rule the receiver can and does enforce; BUILD is checked on IDENT pages
@@ -725,13 +775,15 @@ transmit step right after the tick (3.0). Neither ID was seen on bus 0 in the th
     (armed_bit excludes CAL_INVALID), so DRIVE is refused by the ARMED rule even before the latch.
 - openpilot sends STANDBY (never DRIVE) until that holds; if 0x6B2 stops, resend STANDBY until it is back.
 
-Checksum for both: `chk = ~(sum(b0..b6) + (addr >> 8) + (addr & 0xFF)) & 0xFF` (unchanged).
+Checksum for both: `chk = ~(sum(b0..b6) + (addr >> 8) + (addr & 0xFF)) & 0xFF` (unchanged), addr the ID the frame
+goes out on: 0x6B3, and for the fast frame 0x219 from 3.2 (0x6B2 before). A 3.2 fast frame read as 0x6B2, or a 3.1
+frame read as 0x219, fails the checksum by (0x06 + 0xB2) - (0x02 + 0x19) = 0x9D.
 
-### 3.1 0x6B2, every 3rd cave tick and on closing ticks (layout 2 and 3, unchanged)
+### 3.1 0x6B2 (3.2: on 0x219), every 3rd cave tick and on closing ticks (layout 2 and 3, unchanged)
 
 | bytes | content | DBC |
 |---|---|---|
-| 0-1 | THETA s16, 1/16 deg, 0x082 sign: -(0x434C - ref); 0 until REF_LATCHED | `THETA 7\|16@0-` (0.0625,0) |
+| 0-1 | THETA s16, 1/16 deg, 0x082 sign: -(0x434C - ref); 0 until REF_LATCHED. Revision 3.2: the law's theta, sat(theta + rtz(trim_app, 8)) (the applied trim in 1/16 deg; equal to the raw theta at and below 40 km/h) | `THETA 7\|16@0-` (0.0625,0) |
 | 2-3 | REF s16, 0.1 deg, 0x082 sign: shaped reference (pinned to the wheel when not steering) | `REF 23\|16@0-` (0.1,0) |
 | 4, 5[7:4] | RATE s12, units of 4 x 0.1245 deg/s, 0x082 sign | `RATE 39\|12@0-` (0.498,0) |
 | 5[3] | RUNNING: reason STEERING | `RUNNING 43\|1@0+` |
@@ -758,7 +810,11 @@ Checksum for both: `chk = ~(sum(b0..b6) + (addr >> 8) + (addr & 0xFF)) & 0xFF` (
 
 Pages, in the repeating order LOOP, MOTOR, TBAR, LAW, LOOP, MOTOR, SPEED, IDENT (LOOP and MOTOR 20.8 Hz, TBAR, LAW,
 SPEED and IDENT 10.4 Hz, closing frames aside; layout 3: SPEED took the second TBAR slot, so TBAR went from 20.8 to
-10.4 Hz); a run starts with two IDENT. PAGE 6-7 are never sent and are invalid (a receiver refuses them, sticky):
+10.4 Hz); a run starts with two IDENT. Since 2.8 round 3 (layout 5) the order is LOOP, MOTOR, LAW, LOOP, MOTOR, LAW,
+SPEED, IDENT (consts.PAGE_SEQ; TBAR no longer sent). Revision 3.2 with P1 (consts.PAGE_SEQ_32): LOOP, MOTOR, LAW,
+**TRIM**, MOTOR, LAW, SPEED, IDENT: TRIM (page 4, TBAR's ID, inside every receiver's page range) takes the second
+LOOP slot, so LOOP, TRIM, SPEED and IDENT come every 96 ms and MOTOR and LAW every 48 ms.
+PAGE 6-7 are never sent and are invalid (a receiver refuses them, sticky):
 
 | PAGE | bytes 4-6 | DBC (multiplexed) |
 |---|---|---|
@@ -767,6 +823,7 @@ SPEED and IDENT 10.4 Hz, closing frames aside; layout 3: SPEED took the second T
 | 2 LOOP | I_TERM s12 and D_PRE s12, output units (0.7217 counts), 0x082 sign, saturated +-2047: integrator term and D before saturation (feed-forward included) | `I_TERM m2 39\|12@0-`, `D_PRE m2 43\|12@0-` |
 | 3 MOTOR | MOTOR s16 = 0xFFF850DE as read at cave entry, native sign, output units; byte 6 bit 0 SHAPER_CLAMP (layout 4: the shaper is braking into, or sits on, the clamp edge), bits 7:1 = 0 | `MOTOR m3 39\|16@0-`, `SHAPER_CLAMP m3 48\|1@0+` |
 | 4 TBAR | TBAR s16 = -0xFFF8500C, 0x082 sign, 25.6 per 0x240 count: the torque the override law compares; byte 6 = SEEDS (revision 2.5): low byte of the engage-seed routine's write count since its block was initialised (0 when it has never seeded, so 2.4-identical then) | `TBAR m4 39\|16@0-`, `SEEDS m4 55\|8@0+` |
+| 4 TRIM (3.2) | TRIM s16 = the learned trim, rtz(trim_q16, 8) saturated to +-4096: 1/4096 deg, 0x082 sign, \|.\| <= 1 deg (the stored word, not the speed-weighted part the law applies); byte 6 bit 0 LEARN = this tick was a quiet tick, bits 7:1 = 0 | `TRIM m4 39\|16@0-` (0.000244140625,0), `TRIM_LEARN m4 48\|1@0+` |
 | 5 SPEED | 24 bits: [23] SPEED_BAD = 0xFFF8A168 != 0 (the cave gates on it); [22] SUBST = SPEED_BAD and 0xFFF8A13A == 200 (the 100 km/h substitute); [21:20] 0; [19:10] SPD_TARGET = 0xFFF8A13A sat 0..600 (before the slew); [9:0] SPD_USED = 0xFFF8A13E sat 0..600 (what the rows were indexed with); 0.5 km/h | `SPD_BAD m5 39\|1@0+`, `SPD_SUBST m5 38\|1@0+`, `SPD_TARGET m5 35\|10@0+` (0.5,0), `SPD_USED m5 41\|10@0+` (0.5,0) |
 
 **Which tick MOTOR belongs to** [read]: 0xFFF850DE = sat(0xFFF8503C + 0xFFF850DC, +-0x7FFF) is written at 0x4A836 by

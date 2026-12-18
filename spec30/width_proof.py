@@ -30,6 +30,7 @@ The state invariants [derived from the code; the ones marked * are also checked 
   tc_ctr      0 .. TC_CTR_BOUND (revision 2.8: the self-check counter is at most tc_n - 1 + tc_kw on the tick it trips) *
   tcf         0 .. 3 (revision 2.8: bit 0 ASSIST, bit 1 AT_LIMIT) *
   theta16     |.| <= 32767 (ssat'd before it is stored) *
+  trim_q16    |.| <= TRIM_MAX (revision 3.2 P1: ssat'd on every read and every store); trim_app |.| <= 4096
 """
 import os
 import re
@@ -56,17 +57,27 @@ GINV = (1 << C.GINV_SHIFT) // C.CAL_BOUNDS["g_min"][0]
 TGT = 8192 * C.A_PER_TGT
 JR_CREDIT = U16 * hi("stale_ticks")
 THETA16 = S16 + 2 * S16             # -(m_rel - ref_m16), ref_m16 = m_rel - m_abs latched: |m_rel| + |m_rel - m_abs|
-THETA_A = THETA16 * C.A_PER_M16
+TRIM_Q16 = C.TRIM_MAX               # revision 3.2 P1: |trim_q16| (ssat'd on read and store)
+TRIM_APP = TRIM_Q16 >> 8             # |trim_app| <= k (<= 2^15) x rtz(trim, 8) >> 15 = 4096
+TRIM_A = TRIM_APP * C.A_PER_M16 >> 8  # the trim's term in A (16 sixteenths x A_PER_M16)
+THETA_A = THETA16 * C.A_PER_M16 + TRIM_A   # 3.2: the law's theta (theta + trim); raw theta rows are over-bounded by it
 R_Q8 = THETA_A * C.Q8
 V_Q8 = C.RATE_CAP_Q8
 I_MAX = 3 * (D_MAX << 16)            # interp of a corrupted-but-in-range table: <= 3 x the word bound
 WOPS = sum(C.WOP_FIR_W) * S16      # revision 2.6.2: |sum of the FIR's weighted s16 history| <= 64 x 32768 = 2^21
 
 
+def _dff():
+  return ((interp_max(hi("kpi_q16")) * hi("ew_sat") >> 16) + (I_MAX >> 16) + (interp_max(hi("ks_q16")) * THETA_A >> 16)
+          + 3 * D_MAX + hi("kv_sat"))
+
+
 def interp_max(word_hi):
   """|interp| <= |y0| + |y1 - y0| (fraction <= Q16) <= 3 x the word bound."""
   return 3 * word_hi
 
+
+DFF = _dff()                       # |D + FF| (the 'D + FF' row)
 
 SITES = [
   # (source anchor, what, worst |value| of every checked intermediate)
@@ -78,10 +89,24 @@ SITES = [
   ('self.set("jump_credit", sub(allow, step))', "budget spend", JR_CREDIT + 2 * TGT),
   ('mul(self.cal.u16("jump_row", v_raw), since)', "2.1 allowance", U16 * hi("stale_ticks")),
   ("iabs(sub(-m_abs, sas))", "latch agreement", 2 * S16),
-  ('self.set("ref_m16", sub(m_rel, m_abs))', "reference", 2 * S16),
+  ('self.set("ref_m16", add(sub(m_rel, m_abs), mean))', "reference (3.0: + the rounded SAS mean, |mean| <= latch_tol16)",
+   2 * S16 + hi("latch_tol16")),
   ('theta16 = -sub(m_rel, self.st("ref_m16"))', "theta16", THETA16),
   ("elif iabs(sub(theta16, sas)) > self.mm_tol()", "mismatch", THETA16 + S16),
-  ("return mul(theta16, C.A_PER_M16)", "theta in A", THETA_A),
+  ("theta_a = mul(theta16, C.A_PER_M16)", "theta in A", THETA16 * C.A_PER_M16),
+  # revision 3.2 P1 (stage_trim): the law's theta, the trim's target and step, the speed weight and the applied trim
+  ("theta_a = add(theta_a, self.stage_trim(theta16, sas, sas_ok))", "3.2 theta_law in A", THETA_A),
+  ("tgt = mul(ssat(sub(sas, theta16), C.TRIM_MAX >> 16), C.Q16)", "3.2 trim target (SAS - theta, then x Q16)",
+   max(THETA16 + S16, (C.TRIM_MAX >> 16) * C.Q16)),
+  ("step = ssat(rtz(mul(sub(tgt, trim), C.TRIM_K_TAU), 16), C.TRIM_SLEW)", "3.2 trim step (target - trim) x TRIM_K_TAU",
+   2 * TRIM_Q16 * C.TRIM_K_TAU),
+  ("trim = ssat(add(trim, step), C.TRIM_MAX)", "3.2 trim + step", TRIM_Q16 + C.TRIM_SLEW),
+  ("k = sat(mul(sub(v_raw, C.TRIM_V0), C.TRIM_K_RECIP), 0, C.TRIM_Q15)", "3.2 trim speed weight (v_raw - V0) x recip",
+   max(V_RAW, C.TRIM_V0) * C.TRIM_K_RECIP),
+  ("app = rtz(mul(k, rtz(trim, 8)), 15)", "3.2 applied trim k x trim", C.TRIM_Q15 * TRIM_APP),
+  ("return rtz(mul(app, C.A_PER_M16), 8)", "3.2 applied trim in A", TRIM_APP * C.A_PER_M16),
+  ('theta = ssat(add(theta, rtz(self.st("trim_app"), 8)), C.S16_SYM)', "3.2 wire THETA theta16 + trim",
+   S16 + (TRIM_APP >> 8)),
   ('base = add(cal.s32("mm_tol16"), rtz(mul(cal.s32("mm_kw_q16"), w), 16))', "mismatch tolerance", hi("mm_kw_q16") * S16),
   ('return add(base, rtz(mul(cal.s32("mm_kt_q16"), t), 16))', "mismatch tolerance torque term (2.6.4 layout only)",
    hi("mm_kt_q16") * S16),
@@ -125,11 +150,32 @@ SITES = [
   ('ew = ssat(sub(w_ref, w_op), cal.s32("ew_sat"))', "rate error", hi("w_ref_max") + S16),
   ('d = add(mul_shr(self.interp("kpi_q16", v_raw), ew, 16), i_term)', "inner loop",
    (interp_max(hi("kpi_q16")) * hi("ew_sat") >> 16) + (I_MAX >> 16)),
-  ("d = add(d, self.stage_ff(v_raw))", "D + FF (2.6.1: + the kv term, |.| <= kv_sat)",
+  ("d = add(d, self.ff_dlim(self.stage_ff(v_raw)))", "D + FF (2.6.1: + the kv term, |.| <= kv_sat; 3.1: an ssat on top)",
    (interp_max(hi("kpi_q16")) * hi("ew_sat") >> 16) + (I_MAX >> 16) + (interp_max(hi("ks_q16")) * THETA_A >> 16)
    + 3 * D_MAX + hi("kv_sat")),
-  ('i = add(i, ssat(mul_shr(self.interp("ki_q16", v_raw), ssat(e, C.E_INT_SAT), 0), cal.s32("i_step_max_q16")))',
-   "integrator (2.6: error saturated to E_INT_SAT; the step is <= i_step_max either way)", I_MAX + hi("i_step_max_q16")),
+  # revision 3.0 (V5): the SAS-mean latch and the stall term S (|S| <= d_max: state_ok; dlim <= d_max)
+  ('ls = add(ls if n > 1 else 0, add(sas, m_abs))', "3.0 latch sum", C.LATCH_AVG_N * hi("latch_tol16") + 2 * S16),
+  ("mean = rtz(add(ls, h if ls >= 0 else -h), C.LATCH_AVG_SHIFT)", "3.0 latch mean rounding",
+   C.LATCH_AVG_N * hi("latch_tol16") + C.LATCH_AVG_N),
+  ("d = add(d, sv)", "3.0 D + S", DFF + D_MAX),
+  ("or mul(s, sg) < 0:", "3.0 S sign", D_MAX),
+  ('c = mul(-sg, self.st("v_q8"))', "3.0 closing rate", V_Q8),
+  ("closing = c > 0 and mul(mul(iabs(s), c), C.STALL_LEAD) >= mul(mul(iabs(e), C.Q8), rel)",
+   "3.0 predictive release: |S| x c x lead, |e| x 256 x release",
+   max(D_MAX * V_Q8 * C.STALL_LEAD, hi("e_sat_a") * C.Q8 * C.RL_RELEASE_D_MAX)),
+  ("w_ref == mul(sg, wmax) and not closing", "3.0 saturated rate reference", hi("w_ref_max")),
+  ("s = add(s, mul(sg, C.STALL_STEP))", "3.0 S step", D_MAX + C.STALL_STEP),
+  ("a = max(0, sub(mul(s, sg), C.STALL_DECAY))", "3.0 S decay", D_MAX + C.STALL_DECAY),
+  ("s = mul(sg, a)", "3.0 S after decay", D_MAX + C.STALL_STEP),
+  ("room = max(0, sub(dlim, mul(sg, d)))", "3.0 room to dlim", D_MAX + DFF),
+  ("s = mul(sg, min(mul(s, sg), room))", "3.0 S cut to the room", D_MAX + C.STALL_STEP),
+  ('self.set("r_q8", mul(theta_a, C.Q8))', "reference pin (3.0 path)", R_Q8),
+  # revision 3.1: the step is at most I_FAST x i_step_max (the fast unwind), |i| <= I_MAX
+  ("step = mul(step, C.I_FAST)", "3.1 fast unwind step", C.I_FAST * hi("i_step_max_q16")),
+  ("if (i > 0 and add(i, step) < 0) or (i < 0 and add(i, step) > 0):", "3.1 fast unwind zero stop",
+   I_MAX + C.I_FAST * hi("i_step_max_q16")),
+  ("i = add(i, step)", "integrator (2.6: error saturated to E_INT_SAT; 3.1: the step is <= I_FAST x i_step_max)",
+   I_MAX + C.I_FAST * hi("i_step_max_q16")),
   ('self.set("i_q16", ssat(i, min(self.interp("i_max_q16", v_raw), mul(dlim, C.Q16))))', "dlim << 16 (2.6)",
    D_MAX * C.Q16),
   ("ff = add(ff_s, ff_f)", "FF sum", (interp_max(hi("ks_q16")) * THETA_A >> 16) + 3 * D_MAX),
@@ -166,13 +212,17 @@ SITES = [
   ("return mul(min(iabs(sub(s, p)), iabs(s)), g) <= C.MON_LIM", "slew monitor step x G", 2 * S16 * C.MON_G_MAX),
   # revision 2.8: the engage reference gate (both operands s16), the assist and the tracking self-check
   ('iabs(sub(self.st("theta16"), self.rd(C.SAS, "s16"))) > C.GATE_TOL16', "2.8 engage gate THETA - SAS", 2 * S16),
-  ("past = sub(theta_a, ra) if dr > 0 else sub(ra, theta_a)", "2.8 assist: wheel past the reference", 2 * THETA_A),
+  ("if dr == hd and mul(sub(theta_a, ref), dr) <= aa:", "2.9 assist: wheel past the reference or the clamped target",
+   THETA_A + max(THETA_A, TGT)),
   ("e = sub(ra, theta_a)", "2.8 self-check error", 2 * THETA_A),
   ('p = mul(s, self.rd(C.G_ADDR, "s16"))', "2.8 self-check slot x G (G in g_min..g_max)", S16 * hi("g_max")),
   ("lim = rl == 1 or dtw >= mul(C.TC_FRAC_Q8 * 4, dlim)", "2.8 self-check limit share x dlim (also dlim x 128)", max(C.TC_FRAC_Q8 * 4, 128) * D_MAX),
   ("c = add(c, C.TC_KW if wrong else 1)", "2.8 self-check count", C.TC_CTR_BOUND + C.TC_KW),
-  ("led = hand and dtw < 0 and dtw >= mul(self._ffo * tw, 1024)", "2.8 self-check feed-forward x 1024 (|FF| <= A <= d_max)",
+  ("ffw = mul(self._ffo * tw, 1024)", "2.8 self-check feed-forward x 1024 (|FF| <= A <= d_max)",
    D_MAX * 1024),
+  # revision 3.1: the unwind hold reads this tick's d_pre (D + S before saturation, the "3.0 D + S" row), tw = +-1
+  ('unw = C.REV30 and C.REV31 and rl == 1 and dtw < 0 and mul(self.st("d_pre"), tw) > 0', "3.1 self-check demand toward r",
+   DFF + D_MAX),
   ('mul(theta_a, tw) >= self.interp_floor("tc_stall_a", v_raw)', "2.8 self-check wheel toward the error (tw = +-1)", THETA_A),
   # revision 2.8 round 4: the hand-scaled drain (|tm| <= 2^15; band <= max TC_BAND_A, x <= dd <= YLD_T_MAX, so the
   # udiv24 dividend is below 2^24) and the quiet drift count (theta16 unsaturated as in the mismatch monitor)

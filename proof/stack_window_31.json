@@ -1,0 +1,12 @@
+{
+ "cave_sha256": "1b70b75d3a7af49b20468e77f957119013fd902b98296f11e8497d67da042aaf",
+ "depth": 364,
+ "seed_depth": 88,
+ "entry_sp": "0xfff8bf78",
+ "window": [
+  "0xfff8be0c",
+  "0xfff8bf77"
+ ],
+ "source": "cost.py on firmware/out/cave, cave 1b70b75d, revision 3.1 (six changes, ff_cap inlined), 2026-12-15: stack_bytes_max_below_entry_sp 364, seed 88 (3.0: 376 / 88); the suite's bare_cost must reproduce it. proof/criteria_31.md U2",
+ "time": "2026-12-15"
+}

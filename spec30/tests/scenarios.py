@@ -2212,3 +2212,273 @@ if C.REV27_LAW:
     "r29_latch_assist_8": ((lambda: sc_r29_latch_assist(16)), None, R9B_NOH),
     "r29_stall_55": (sc_r29_stall_55, None, R9B),
   })
+
+
+# ---- revision 3.1 (V5.1, 2026-12-14; ERRATA "Revision 3.1") ---------------------------------------------------------
+R9C = "cal_target_r9c"
+
+
+def _r31_open(n, speed, cal, tgt, off, step=25, mw=lambda t: 0, pin=None):
+  """Open loop for the 3.1 scenarios: tgt(t) the target (0.1 deg) walked at `step` a frame; the wheel is put on the
+  shaped reference of the previous tick plus off(t) (A = 1/160 deg, op sign), or at pin(t) (1/16 deg, motor sign)
+  where that is not None; mw(t) is added to the motor speed noise. The shaper does not depend on the law revision, so
+  the recorded inputs are the same for 3.0 and 3.1."""
+  ref, feed, rp, out = make_ref(cal_overrides=cal), Feed(), Ramp(step), []
+  for t in range(n):
+    inp = A.default_inputs()
+    w = pin(t) if pin is not None and pin(t) is not None else -((A.rtz(ref.st("r_q8"), 8) + off(t)) // 10)
+    inp.update({"speed_raw": speed, "motor_w": _noise(t) + mw(t), "m_rel": w, "m_abs": w, "sas16": -w})
+    fr = rp.to(C.MODE_STANDBY, 0) if t < 40 else rp.to(C.MODE_DRIVE, tgt(t))
+    inp["frame"] = fr(feed.next_ctr()) if feed.due(t) else None
+    ref.tick(inp)
+    out.append(inp)
+  return out
+
+
+def sc_r31_ff_dlim(speed=220, cal=R9B):
+  """3.1 feed-forward clamp to dlim. Open loop, the wheel on the shaped reference, 1 deg past it from tick 300 to 600
+  and from 1100 to 1400; the target +30 deg, then -30 deg, then 0. r9b at 110 km/h: KS x r reaches 3155, F and A are
+  2208 and the stock limit is 862, so the feed-forward is cut to +-862 on every tick with |r| above 8 deg (3.0: +-2208,
+  D saturated by it whatever the feedback asked)."""
+  def off(t):
+    return 160 if 300 <= t < 600 else -160 if 1100 <= t < 1400 else 0
+  return _r31_open(1900, speed, cal, lambda t: 300 if t < 700 else -300 if t < 1500 else 0, off, step=3)
+
+
+def sc_r31_ff_dlim_kv():
+  """3.1 clamp on the 3.1 calibration: r9c at 50 km/h (stock limit 862, F 862, kv 2400 of 6400), the target swung
+  between +40 and -40 deg at 100 deg/s with the wheel on the reference: F + kv passes 862 while the reference moves
+  outward and is cut to it."""
+  return _r31_open(1900, 100, R9C, lambda t: (400, -400, 400, 0)[min(t // 450, 3)], lambda t: 0, step=10)
+
+
+def sc_r31_wrong_push(n_past=190, past=560):
+  """3.1 wrong-push rule: 60 km/h, the target at +20 deg with the wheel on the reference; from tick 500 the wheel is
+  `past` (3.5 deg, outside the 3 deg band) beyond it for n_past ticks (a hand that helped has let go with the wheel
+  past the plan), then on it again. For about 90 ticks the limiter takes the slot down (counted once in both
+  revisions); then the output still holds the turn, outward from r by less than the feed-forward, the limiter idle:
+  3.1 counts those ticks once (190 in all, no trip), 3.0 counted them TC_KW and tripped inside the window."""
+  return _r31_open(1100, 120, R9C, lambda t: 200, lambda t: past if 500 <= t < 500 + n_past else 0, step=3)
+
+
+def sc_r31_unwind():
+  """3.1 unwind hold: 30 km/h, the wheel held at +40 deg against a target of +80 deg (the output at the limit, a
+  stall the self-check excuses), then the target swings to -20 deg at 250 deg/s. The reference passes the wheel, the
+  demand turns toward it, and the slew limiter brings the output round from the limit through zero: held on every
+  one of those ticks (3.0 counted each and tripped before the output had crossed). From tick 940 the wheel follows
+  at 47 deg/s and from 1260 it is on the reference."""
+  def pin(t):
+    return -640 if t < 940 else -640 + 3 * (t - 940) if t < 1260 else None
+  return _r31_open(1700, 60, R9C, lambda t: 800 if t < 600 else -200, lambda t: 0, step=25,
+                   mw=lambda t: 376 if 940 <= t < 1260 else 0, pin=pin)
+
+
+FF0 = {"ks_q16": [0] * C.N_SPD, "kf_d": [0] * C.N_SPD, "kv_q16": [0] * C.N_SPD}
+
+
+def sc_r31_wrong_way(drv=0, speed=120, past=560):
+  """3.1 wrong-push rule, the other side: a push away from r that the feed-forward does not explain still counts
+  TC_KW. 60 km/h on r9c with the feed-forward tables zero, the target at +20 deg, the wheel 3.5 deg past the reference
+  from tick 500 (as r31_wrong_push), and at tick 520 the integrator word set to +800 output units (a state upset,
+  inside i_max so the state check passes): the demand and, once the limiter has caught up, the output push away from
+  r by about 350 units with no feed-forward behind them. Counted TC_KW; TRACK_FAULT. drv: a torque word from tick 500;
+  r31_wrong_way_led is the same at 120 km/h with the wheel 2.5 deg past r (beyond ast_a there, so no ASSIST) and
+  -300 = 11.7 counts, a hand leading the wheel past r: not an excuse for an output beyond the feed-forward."""
+  ref, feed, rp, out = make_ref(cal_overrides=[R9C, FF0]), Feed(), Ramp(3), []
+  for t in range(1100):
+    inp = A.default_inputs()
+    w = -((A.rtz(ref.st("r_q8"), 8) + (past if t >= 500 else 0)) // 10)
+    inp.update({"speed_raw": speed, "motor_w": _noise(t), "m_rel": w, "m_abs": w, "sas16": -w,
+                "drv_raw": drv if t >= 500 else 0})
+    if t == 520:
+      inp["poke"] = [["i_q16", (ref.st("i_q16") ^ (800 << 16)) & 0xFFFFFFFF]]
+    fr = rp.to(C.MODE_STANDBY, 0) if t < 40 else rp.to(C.MODE_DRIVE, 200)
+    inp["frame"] = fr(feed.next_ctr()) if feed.due(t) else None
+    ref.tick(inp)
+    out.append(inp)
+  return out
+
+
+def sc_r31_i_unwind():
+  """3.1 integrator fast unwind: 60 km/h, the target at +5 deg, the wheel 1 deg short of the reference from tick 250
+  (the integrator winds op-positive), then from tick 800 the wheel 2.5 deg past it (inside the 3 deg band, above
+  I_FAST_E_A): the integrator opposes the error and comes down at I_FAST times its step, stops at exactly 0 for one
+  tick, and goes on at the normal step on the error's side."""
+  return _r31_open(1300, 120, R9C, lambda t: 50, lambda t: 400 if t >= 800 else -160 if t >= 250 else 0, step=3)
+
+
+def sc_r31_i_zc():
+  """3.1 zero-crossing clamp, 40 km/h, open loop, the wheel on the shaped reference plus an offset.
+  1. The target at +10 deg, the wheel 1 deg short: the integrator winds op-positive past I_ZC. From tick 600 the
+     target swings to -10 deg at 200 deg/s: the reference crosses zero above v_freeze, the integrator is cut to +100.
+  2. At -10 deg the wheel 1 deg the other way: the integrator winds op-negative past -I_ZC. From tick 1450 the target
+     walks to +10 deg at 10 deg/s: the crossing is slower than v_freeze, the integrator keeps its value.
+  3. Wound op-positive again at +10 deg; from tick 3200 the target swings to -10 deg, and on the first tick with the
+     reference below 2 deg the reference word is set to exactly 0 (a state upset): 0 is on neither side, so neither
+     that update nor the next is a crossing and the integrator keeps its value."""
+  ref, feed, rp, out = make_ref(cal_overrides=R9C), Feed(), Ramp(20), []
+  poked = False
+  for t in range(3700):
+    inp = A.default_inputs()
+    ra = A.rtz(ref.st("r_q8"), 8)
+    off = -160 if 250 <= t < 600 or 2150 <= t < 3200 else 160 if 700 <= t < 1450 else 0
+    w = -((ra + off) // 10)
+    inp.update({"speed_raw": 80, "motor_w": _noise(t), "m_rel": w, "m_abs": w, "sas16": -w})
+    if t > 3200 and not poked and 0 < ra < 320:
+      inp["poke"] = [["r_q8", ref.st("r_q8") & 0xFFFFFFFF]]
+      poked = True
+    rp.step = 1 if 1450 <= t < 2150 else 20
+    fr = rp.to(C.MODE_STANDBY, 0) if t < 40 else rp.to(C.MODE_DRIVE, 100 if t < 600 or 1450 <= t < 3200 else -100)
+    inp["frame"] = fr(feed.next_ctr()) if feed.due(t) else None
+    ref.tick(inp)
+    out.append(inp)
+  assert poked, "the upset tick was not reached"
+  return out
+
+
+def sc_r31_auth_flip(sign=1):
+  """3.1, what is left of the 2.6.3 clamp to A(v). On every block the cave accepts A(v) >= dlim (cross rule
+  auth_at_limit; interp_floor is never below the lower knot), so with the 3.1 clamp to dlim the clamp to A(v) binds
+  only on a block that changed in flash after it was accepted. 20 km/h on r9c, the target walking to +-30 deg at
+  30 deg/s with the wheel on the reference (F 900 and kv 450: |FF| 1350, inside dlim 1724); at tick 200, the reference still moving, auth_d at
+  the 20 km/h knot flips from 2208 to 160 (inside its range 1..d_max, so the per-call range check passes): the
+  feed-forward is cut to +-160 until the rolling sum finds the flip (CAL_INVALID for good)."""
+  ref, feed, rp, out = make_ref(cal_overrides=R9C), Feed(), Ramp(3), []
+  off = C.CAL_OFFSETS["auth_d"][0] + 4
+  cur = C.serialise_cal(CS.load(R9C))[off:off + 4]
+  new = (160).to_bytes(4, "big")
+  for t in range(330):
+    inp = A.default_inputs()
+    w = -(A.rtz(ref.st("r_q8"), 8) // 10)
+    inp.update({"speed_raw": 40, "motor_w": _noise(t), "m_rel": w, "m_abs": w, "sas16": -w})
+    if t == 200:
+      inp["cal_poke"] = [[off + i, cur[i] ^ new[i]] for i in range(4) if cur[i] != new[i]]
+    fr = rp.to(C.MODE_STANDBY, 0) if t < 40 else rp.to(C.MODE_DRIVE, sign * 300)
+    inp["frame"] = fr(feed.next_ctr()) if feed.due(t) else None
+    ref.tick(inp)
+    out.append(inp)
+  return out
+
+
+if C.REV27_LAW and getattr(C, "REV31", False):
+  SCENARIOS.update({
+    "r31_auth_flip": (sc_r31_auth_flip, None, R9C),
+    "r31_auth_flip_neg": ((lambda: sc_r31_auth_flip(-1)), None, R9C),
+    "r31_i_unwind": (sc_r31_i_unwind, None, R9C),
+    "r31_i_zc": (sc_r31_i_zc, None, R9C),
+    "r31_wrong_way": (sc_r31_wrong_way, None, [R9C, FF0]),
+    "r31_wrong_way_led": ((lambda: sc_r31_wrong_way(-300, 240, 400)), None, [R9C, FF0]),
+    "r31_ff_dlim": (sc_r31_ff_dlim, None, R9B),
+    "r31_ff_dlim_kv": (sc_r31_ff_dlim_kv, None, R9C),
+    "r31_wrong_push": (sc_r31_wrong_push, None, R9C),
+    "r31_unwind": (sc_r31_unwind, None, R9C),
+  })
+
+
+# ---- revision 3.2 P1 (V5.2, 2026-12-17; ERRATA N6): the speed-gated THETA trim ---------------------------------------
+def _set(ref, field, val):
+  """A poke (xor) that sets the state word `field` to `val` on the next tick."""
+  return [field, (ref.st(field) ^ val) & 0xFFFFFFFF]
+
+
+def _p1_open(n, speed, sas_off, tgt=lambda t: 0, step=10, mw=lambda t: 0, drv=lambda t: 0, sas_bad=lambda t: 0,
+             sets=None, mode=lambda t: "D"):
+  """Open loop for the P1 scenarios on r9c: speed(t) the speed word, the SAS sas_off(t) (1/16 deg) away from the EPS's
+  own angle (an offset the latch sees is absorbed by its mean), mw/drv/sas_bad added to the motor speed noise / the
+  torque word / the SAS invalid flag, sets {t: [(field, value)]} state words set at tick t (upsets and shortcuts).
+  The wheel sits where the law puts it: on the shaped reference minus the applied trim, through the latched reference
+  word (theta_law on r: the closed loop on an ideal plant, to the wheel's 1/16 deg). mode(t): "D" DRIVE, "S" STANDBY,
+  "T" stock torque frames (STANDBY before tick 40 whatever it says)."""
+  ref, feed, rp, out = make_ref(cal_overrides=R9C), Feed(), Ramp(step), []
+  for t in range(n):
+    inp = A.default_inputs()
+    ra = A.rtz(ref.st("r_q8"), 8) - A.rtz(ref.st("trim_app") * C.A_PER_M16, 8)
+    m16 = ref.st("ref_m16")
+    w = (m16 if abs(m16) < 4096 else 0) - (ra // 10)
+    inp.update({"speed_raw": speed(t), "motor_w": _noise(t) + mw(t), "m_rel": w, "m_abs": w, "sas16": -w + sas_off(t),
+                "drv_raw": drv(t), "sas_invalid": sas_bad(t)})
+    if sets and t in sets:
+      inp["poke"] = [_set(ref, k, v) for k, v in sets[t]]
+    m = mode(t) if t >= 40 else "S"
+    fr = (rp.to(C.MODE_DRIVE, tgt(t)) if m == "D" else rp.to(C.MODE_STANDBY, 0) if m == "S"
+          else (lambda ctr: A.torque_frame(ctr, 0x800)))
+    inp["frame"] = fr(feed.next_ctr()) if feed.due(t) else None
+    ref.tick(inp)
+    out.append(inp)
+  return out
+
+
+def sc_p1_learn():
+  """100 km/h, target 0, the SAS 0.5 deg (8/16) from the EPS's angle from tick 200: the trim learns from 0 toward
+  +0.5 deg, slew-limited first (0.05 deg/s), then with tau 10 s; LEARN on every tick (noise +-7 < TRIM_W)."""
+  return _p1_open(5000, lambda t: 200, lambda t: 8 if t >= 200 else 0)
+
+
+def sc_p1_gates():
+  """100 km/h, SAS +0.5 deg from tick 200; one learning gate broken per window, the trim held in each: motor speed
+  +24 (17..31 > TRIM_W) at 1000-1400, torque word 78 (> TRIM_T) at 1600-2000, SAS invalid at 2200-2600, speed 109
+  (54.5 km/h) at 2800-3200, speed 110 (learns) at 3400-3800, a +20 deg target at 4000-4400 (the output past TRIM_SLOT
+  while the reference moves and holds)."""
+  def spd(t):
+    return 109 if 2800 <= t < 3200 else 110 if 3400 <= t < 3800 else 200
+  return _p1_open(5000, spd, lambda t: 8 if t >= 200 else 0, tgt=lambda t: 200 if 4000 <= t < 4400 else 0,
+                  mw=lambda t: 24 if 1000 <= t < 1400 else 0, drv=lambda t: 78 if 1600 <= t < 2000 else 0,
+                  sas_bad=lambda t: 1 if 2200 <= t < 2600 else 0)
+
+
+def sc_p1_clamp():
+  """120 km/h, SAS -1.5 deg (beyond the clamp) from tick 200. Tick 300: the trim word upset to +255 deg (read as +1 deg,
+  then learned down at the slew toward the clamped target, -1 deg); tick 700: upset to -1.0625 deg (read as -1 deg,
+  where it stays: the target is clamped there too)."""
+  return _p1_open(1500, lambda t: 240, lambda t: -24 if t >= 200 else 0,
+                  sets={300: [("trim_q16", 0x00FF0000)], 700: [("trim_q16", -(17 << 16))]})
+
+
+def sc_p1_ramp():
+  """The speed from 30 km/h up to 70 and back (1 raw per 10 ticks) with the trim set to +0.75 deg at tick 250 and the SAS
+  +0.75 deg away: k(v) 0 up to 40 km/h, 1 from 55 km/h; THETA on the wire and the law's theta follow k; a +5 deg
+  target held from tick 300."""
+  def spd(t):
+    return 60 if t < 300 else min(140, 60 + (t - 300) // 10) if t < 2600 else max(60, 140 - (t - 2600) // 10)
+  return _p1_open(3700, spd, lambda t: 12 if t >= 200 else 0, tgt=lambda t: 50 if t >= 300 else 0,
+                  sets={250: [("trim_q16", 12 << 16)]})
+
+
+def sc_p1_low():
+  """30 km/h with the trim set to +1 deg at tick 250 and the SAS +1 deg away: below 40 km/h nothing applies (k = 0),
+  nothing learns, THETA raw; page TRIM still reports the word. Target +5 deg from tick 300."""
+  return _p1_open(1200, lambda t: 60, lambda t: 16 if t >= 200 else 0, tgt=lambda t: 50 if t >= 300 else 0,
+                  sets={250: [("trim_q16", 16 << 16)]})
+
+
+def sc_p1_unlatch():
+  """100 km/h, the trim set to +0.5 deg at tick 250 with the SAS +0.5 deg away. Stock torque frames from 900 to 1300,
+  the SAS 7.5 deg off at 1000-1014: the mismatch monitor drops the reference (no fault, stock mode), the trim with it;
+  the re-latch takes the SAS (latch mean), and from 1400 the SAS another 0.5 deg away: learned from 0. STANDBY at
+  1300-1340, DRIVE again. Tick 2000: the reference word upset out of its bound: STATE_FAULT, the block re-initialised
+  (trim 0); STANDBY 2010-2050, DRIVE. Ticks 2400-2414: the SAS 7.5 deg off in DRIVE: ANGLE_MISMATCH latched, trim 0."""
+  def off(t):
+    return 120 if 1000 <= t < 1015 or 2400 <= t < 2415 else 16 if t >= 1400 else 8 if t >= 200 else 0
+
+  def mode(t):
+    return "T" if 900 <= t < 1300 else "S" if 1300 <= t < 1340 or 2010 <= t < 2050 else "D"
+  return _p1_open(2800, lambda t: 200, off, mode=mode, sets={250: [("trim_q16", 8 << 16)], 2000: [("ref_m16", 0x00100000)]})
+
+
+def sc_p1_monitor():
+  """100 km/h, the trim set to +1 deg at tick 250, the SAS 3.5 deg off from tick 300: the drift monitor counts on raw
+  theta (|theta - SAS| 3.5 deg > latch_tol16 + DR_ADD16 = 3 deg) and drops the reference after DR_N quiet ticks (fault,
+  in DRIVE); on theta_law (2.5 deg) it never would."""
+  return _p1_open(900, lambda t: 200, lambda t: 56 if t >= 300 else 0, sets={250: [("trim_q16", 16 << 16)]})
+
+
+if C.REV27_LAW and getattr(C, "REV32", False) and C.trim_on():
+  SCENARIOS.update({
+    "p1_learn": (sc_p1_learn, None, R9C),
+    "p1_gates": (sc_p1_gates, None, R9C),
+    "p1_clamp": (sc_p1_clamp, None, R9C),
+    "p1_ramp": (sc_p1_ramp, None, R9C),
+    "p1_low": (sc_p1_low, None, R9C),
+    "p1_unlatch": (sc_p1_unlatch, None, R9C),
+    "p1_monitor": (sc_p1_monitor, None, R9C),
+  })

@@ -866,3 +866,356 @@ exist. Not a release: every calibration value is owner-pending and the proof cri
 - **State.** hands 0x0A4, hand_ctr 0x0A5, h_ctr 0x0A6, blend 0x0A8, gh 0x0AC; STATE_USED 0x0B0.
 - **2.6.4 mode.** consts.set_rev27(False) (tests/rev264compat.py, the default of pytest tests) rebuilds 2.6.4 on this
   code: the 2.6.4 goldens reproduce byte for byte.
+
+
+# Revision 3.1 (V5.1, 2026-12-14)
+
+Source: the first V5 drive (route 000001ce, 2026-12-14): one TRACK_FAULT after the driver helped through a 62 km/h curve
+and let go, and the dropout tests written from it (v51_2026-12-14/dropout, D1-D4). The law changes were prototyped in
+v51_2026-12-14/candidates/v51_fflimit; this is their clean form. **BUILD_ID 0x13. CAL_VERSION 12, LAYOUT 5, the state
+block (STATE_USED 0x0BC), the calibration layout and the snapshot are 3.0's: no new state word, no new calibration
+word, nothing new read or written outside the state block.** consts.REV31 gates the law changes (Q1-Q3, Q6; REV31 off, or
+REV30 off, is the 3.0 law on the same layout; tests/golden/rev30 holds the released 3.0 goldens and
+test_r31_off_is_30_on_every_30_scenario replays them). Owner: Q1-Q3 approved in principle 2026-12-14, Q3 as "Full hold"; Q6 and the calibration under the session sign-off of
+2026-12-15 ("I sign off on what you recommend for this session...", "I want the BEST implementations in this
+firmware", "dropout is a safety issue we do not want to happen").
+Nothing here is for a car until the image has its proof stamp and the owner's release.
+
+## Q1. The whole feed-forward clamped to this tick's dlim
+
+- **Finding.** 2.6.3 (N2) clamps the feed-forward to A(v). Since 2.8 A = d_max at every knot (cross rule
+  auth_at_limit) and D is cut to dlim = min(d_max, stock limit), which is 862 from 50 km/h up. So the feed-forward
+  could be up to 2208 against a limit of 862: D stayed saturated whatever the feedback asked, and through a reversal
+  the integrator and the stall excuse carried the excess (D4 on 3.0: FF up to 1346 units beyond the limit).
+- **Law** (ff_dlim, called by stage_loop on stage_ff's result): FF = ssat(stage_ff(v_raw), dlim), dlim = this tick's
+  value from steer() (>= 1). stage_ff and ff_clamp are unchanged, so FF = ssat(ssat(ff_c + kv_t, A(v)), dlim) =
+  ssat(ff_c + kv_t, min(A(v), dlim)). _ffo, the copy track_check reads, is the clamped value. In C:
+  `in->ff = (int16_t)ssat(stage_ff(v_raw), in->dlim);` in stage_loop.
+- **Guarantee**: on every steering tick |FF| <= min(A(v), dlim) <= min(d_max, STOCK_TABLE_MAX)
+  (test_r31_ff_inside_dlim_on_every_tick, every scenario).
+- **Width**: an ssat on the "D + FF" row's operand; no new row.
+
+## Q2. The self-check's wrong-push rule judged against the feed-forward
+
+- **Old rule** (2.8): outside the band and not explained, a tick counts TC_KW when the limiter is idle and the
+  delivered output pushes away from r by more than dlim / 8.
+- **New rule**: and by more than this tick's feed-forward pushes away from r: `wrong = rl == 0 and dtw < -(dlim x 128)
+  and dtw < FF x tw x 1024`. Otherwise the tick counts 1. With the wheel past r on the feed-forward's side (a hand that
+  helped has let go), an outward output up to the feed-forward is the hold the law asks for at r. A feed-forward
+  toward r, or none, leaves the 2.8 rule. Nothing is excused: the tick still counts.
+
+## Q3. The self-check holds while the slew limiter unwinds the output toward r
+
+- **Rule** (owner 2026-12-14, "Full hold"): a tick is explained (the counter held) when the limiter is active
+  (sat_last == 1), the delivered output still pushes away from r (dtw < 0) and this tick's demand is toward r
+  (d_pre x tw > 0). The EPS is doing all it may: the slot is coming round at the slew, and the wheel cannot follow
+  before the output has crossed zero.
+- **Bound**: the limiter takes the slot from the limit through zero in at most 1724 / 5.17 = 334 ticks (216 with the
+  3.0 post-stall fall); from then dtw >= 0 and the tick is judged as before.
+- **Cost accepted** (dropout D3 amendment): a stuck output mid-turn looks the same from inside the EPS and is caught
+  up to 1.02 s later than 3.0 (allowance 1.10 s); every other fault within 0.10 s.
+- The limiter flag is implied by the other two terms (with the limiter idle the slot has the demand's sign); it is
+  kept as the owner's wording has it.
+
+## Q4. Calibration cal_target_r9c (owner session sign-off 2026-12-15)
+
+- cal_target_r9b with two tables changed (cal_sources.R9C_CHANGES): ffcap_d [650, 900, 862, 862, 862, 862] (r9b
+  [650, 900, 1400, 2208, 2208, 2208]) and ks_q16 [15324, 18729, 18432, 20480, 26624, 34406] (r9b [15324, 18729,
+  24688, 34592, 31328, 43076]): about 45 / 50 / 65 / 84 output units per deg at 40 / 60 / 80 / 120 km/h, a fit to
+  hands-off holds in the 15 logged drives. CAL_ID 0xFA90, block sha256 11567325.... Passes validate_cal and every
+  cross rule.
+- History: the first r9c (2026-12-14, owner-approved that day) had ks_q16 x 0.75 from 40 km/h, CAL_ID 0x2A73. It
+  was withdrawn on 2026-12-15: with the 0.6 road-stiffness plant judged the result turned on the scale (x 0.52 trips
+  the nominal plant, x 0.6 passes, x 0.68 trips the 0.6 plant). No image with 0x2A73 was released.
+- Confirmation: confirmed_cals.DECISION_31, the owner's session sign-off of 2026-12-15 for the coordinator's
+  recommendations as a whole (all 75 fields pinned, test_r9c_confirmed_pin). cal_target_r9b is untouched (CAL_ID
+  0x13B7, same bytes, still confirmed).
+- Static bound on r9c (test_r31_static_ff_bound_on_r9c): F(v) <= dlim(v) at every speed word; F(v) + kv is above
+  dlim(v) only on the 40-60 km/h segment (speed words 83-119, by at most 450), where Q1's clamp binds.
+
+## Q6. The integrator: fast unwind against an opposing error, and a cut at the zero crossing (2026-12-15)
+
+- **Finding.** With the 0.6 road-stiffness plant judged, the five-change law still tripped (D4: 40 km/h, a_lat 1.0,
+  S-curve; D2: 60 km/h). The integrator learns one curve's feed-forward mismatch, is frozen while the reference
+  moves (v_freeze), and arrives in the mirrored curve with the wrong sign, where it unwinds at one step a tick.
+- **Fast unwind** (stage_loop, where the integrator steps): step = ssat(ki x ssat(e, E_INT_SAT), i_step_max) as
+  before; if the integrator opposes the error ((i > 0 and e < 0) or (i < 0 and e > 0), i = i_q16, e the loop error)
+  and |e| > I_FAST_E_A (320 A, 2 deg), step = step x I_FAST (4), and a step that would take i through zero is -i: it
+  stops at zero. Sign tests, not i x e (the product leaves s32).
+- **Zero-crossing cut** (stage_shaper): when this update takes r_q8 from one side of zero to the other (old > 0 and
+  new < 0, or the reverse; 0 on either side is no crossing) and the new |v_q8| > v_freeze_q8, i_q16 = ssat(i_q16,
+  I_ZC x Q16), I_ZC = 100 output units. Only above v_freeze: a manoeuvre, not a wiggle about centre on a straight,
+  where the integrator holds the road's bias and keeps it. No state: the old r is the word stage_shaper read.
+- **Against the prototype** (candidates/v51_fflimit, which kept the previous r in a Python attribute and compared at
+  the top of stage_loop): the same on every tick of 142 of the 143 goldens. They differ only on r31_i_zc from tick
+  3231, where the golden sets r_q8 to exactly 0 between two ticks (a state upset): the prototype still holds the
+  value from before the upset and sees a crossing, the rule here does not. Every other write of r_q8 outside the
+  shaper is reset_loop, which zeroes the integrator too.
+- I_FAST, I_FAST_E_A, I_ZC are code constants (gen_consts.h), not calibration words. |I| <= min(i_max(v), dlim) is
+  unchanged: both rules only move i toward zero or by a bounded step before the existing saturation
+  (test_r31_integrator_bound_holds).
+- **Width**: step x I_FAST <= 4 x i_step_max, i + step <= i_max + 4 x i_step_max (width_proof rows).
+
+## Q5. Vectors, controls
+
+- **Goldens** (tests/golden/rev27, regenerated by tests/gen_golden.py; the released 3.0 files are kept gzipped in
+  tests/golden/rev30). Every tick and seed file changes in page IDENT, which carries BUILD 0x13. Beyond that byte
+  98 of the 135 tick files are identical and 37 change (25 with Q1-Q3 alone; the integrator rules move 12 more:
+  engage_step_neg, engage_step_pos, first_drive, kv_reset_latch, kv_round, override_release, pd_loop, r27_pinned_20,
+  r28_assist_30, r28_backstop_ff0, taper_unwind, tx_refused). The 25:
+  - the clamp on the old calibrations, whose feed-forward was above the stock limit: ff_clamp_clear, ff_clamp_seg,
+    ff_clamp_seg_neg, ff_clip, kv_knots, kv_max, kv_sat0, kv_turns (r8k and its variants), r8_steps, r8_reset_motion
+    (r8), slew_pokes (r8n), r27_backstop, r27_latch, r27_parking, r27_pinned_60, r27_pinned_110, r27_release,
+    r27_sensor (r9a), r28_assist_60, r28_counter_push_22, r28_hand_closed_25, r28_hand_closed_35,
+    r28_track_stall_60, r29_stall_55 (r9b). 17 of them are toy-column closed loops, so their recorded inputs change
+    too.
+  - First TRACK_FAULT tick, 3.0 -> 3.1, where it differs (14 files; the toy column has no aligning torque, so a
+    car's feed-forward pushes it past its target and many of these runs end in a trip on either law): no longer
+    trip: ff_clamp_seg 900, ff_clamp_seg_neg 903, ff_clip 352, kv_knots 659, kv_max 890. Later: ff_clamp_clear 654
+    -> 1472, kv_sat0 379 -> 499, kv_turns 485 -> 499, r27_parking 1633 -> 2921, r27_sensor 4559 -> 4650,
+    r28_track_wrongway 913 -> 1031. Earlier, each on a closed loop whose recorded wheel differs from 3.0's:
+    r27_backstop 618 -> 601, r27_latch 376 -> 358, r27_release 350 -> 343.
+  - r28_track_wrongway (a wrong-way output on a held wheel) trips at tick 1031, 3.0 at 913: 0.47 s later. Its output
+    points away from r by less than the feed-forward while the target walks back, so Q2 counts those ticks once, and
+    Q3 holds while the limiter turns the slot. test_r28_wrong_way_trips still passes.
+  - Three tests pin closed-loop numbers that moved with the clamp and were updated: test_pinned_torque_word_cannot_steer
+    (the end slots at 60 and 110 km/h) and test_release_after_h_is_bumpless (the second hold's integrator value).
+  Mutant coverage lost and restored: under Q2 and Q3 no 3.0 golden counts TC_KW any more (r28_track_wrongway counts
+  once and is held while the slot turns), so the 2.8 controls neg_r28_wrongway_removed and
+  neg_r28_led_excuse_any_output, which those goldens killed on 3.0, matched the spec on every golden tick. Two new
+  files restore it: r31_wrong_way and r31_wrong_way_led (r9c with the feed-forward tables zero and the integrator
+  word upset to +800 units, so the output pushes away from r beyond the feed-forward; the second with a leading hand
+  at 120 km/h). In normal running the TC_KW branch now needs an output away from r that neither the feed-forward
+  nor a turning slot explains.
+  The same happened to the clamp to A(v) (N2): A(v) >= dlim on every block the cave accepts (cross rule
+  auth_at_limit), so with Q1 that clamp is idle there, and neg_auth_cap_ignored, neg_ff_clamp_missing,
+  neg_ff_clamp_before_kv and neg_ff_clamp_one_sided matched the spec on every golden and random tick (found by the
+  first full 3.1 proof, 2026-12-15). The clamp still binds when auth_d changes in flash, inside its range, after the
+  block was accepted and before the rolling sum finds it: r31_auth_flip and r31_auth_flip_neg are that case (auth_d
+  at the 20 km/h knot 2208 -> 160 at tick 200, CAL_INVALID at tick 255) and kill all four.
+  For Q6: r31_i_unwind (wound to +300 units, then an opposing error of 2.5 deg: down at 4 steps a tick, exactly 0 for
+  one tick, then the plain step) and r31_i_zc (cut to +100 at a fast crossing, kept at a slow one, kept when the
+  reference is set to exactly 0).
+  The four other new files: r31_ff_dlim (r9b at 110 km/h, the clamp binding both ways), r31_ff_dlim_kv (r9c at 50 km/h,
+  F + kv above the stock limit), r31_wrong_push and r31_unwind (r9c; each trips on the 3.0 law inside its window and
+  steers through on 3.1).
+- **Controls** (tests/test_rev27.py, each with a firmware mutant, firmware/neg/apply.py --rev31): R31NoFfDlim,
+  R31FfDlimOneSided, R31WrongPush30, R31UnwindNever, R31UnwindAlways, R31UnwindWrongSign, R31UnwindAnyOutput,
+  R31IFastRemoved, R31IFastNoZeroStop, R31IFastWrongSign, R31IZcRemoved, R31IZcUngated, R31IZcOnZero.
+
+
+# Revision 3.2 (V5.2, 2026-12-17)
+
+Source: the owner's drive 00000200 (2026-12-17, zoompilot 3b6c53852, panda b5070975, EPS V5.1 build 0x13 / 0xFA90).
+In two windows (50-80 s and 290-340 s of the drive) 25-35 % of 0x6B2 and 0x6B3 never reached the bus while every other
+frame on bus 0 arrived complete (no CAN error, no lost frame, no buffer overflow on the panda). Every one of the five
+panda refusals that raised "EPS Is Not Accepting Steering" (angleEpsNotSteering, three DRIVE ends in 10 s) sat on a
+0x6B2 gap of 40-50 ms, past the panda's 36 ms window (MAZDA_ANGLE_FB_MAX_AGE). 0x6B2 and 0x6B3 were the lowest-priority
+IDs on bus 0: they lose arbitration to every other frame, including the panda's radar race holds (extended frames,
+base 0x21A) and the backlog that drains behind each hold. **BUILD_ID 0x14. CAL_VERSION 12, LAYOUT 5; the calibration
+layout and the snapshot are 3.1's. N1-N5 change no law; N6-N10 (P1, the THETA trim, added the same day) add three state
+words (STATE_USED 0x0C4), a 0x6B3 page and a speed-gated trim on the law's theta.** The fast frame moves to **0x219**:
+the cave's code is 3.1's apart from the checksum's ID constant and BUILD, and the builder changes one stock ROM
+halfword (the transmit ID table). consts.REV32 gates it (REV32 off is 3.1 on 0x6B2; tests/golden/rev31 holds the 3.1
+goldens and test_r32_off_is_31_on_every_31_scenario replays them). Owner, 2026-12-17: the structural fix (move the
+frame below 0x21A) over the retry of the first 3.2 draft; with it the panda's window goes from 36 to 48 ms (four
+periods). Calibration unchanged: cal_target_r9c (CAL_ID 0xFA90). Nothing here is for a car until the image has its
+proof stamp and the owner's release.
+
+## N1. The fast frame on 0x219
+
+- **Rule** (consts.ADDR_FB_FAST = 0x219, fb_fast_addr(); spec frame_fast / decode_fast; firmware frame_fast through
+  gen_consts.h): the fast frame's checksum is computed over 0x219, and it goes out on 0x219. Layout, cadence, counters,
+  pages, the 2.5.4 hand-back and the closing pair are 3.1's. 0x6B3 unchanged.
+- **Where the ID comes from** [read]: can_transmit (0x38AA4) loads the ID table pointer from literal 0x38DB8
+  (= 0x42C74, loaded once, at 0x38C36 `mov.l @(disp,PC),r2`) and reads handle r0's entry with `mov.w @(r0,r2),r13`
+  at 0x38C44, on every send, into the mailbox ID register. The table holds ID << 2 for handles 0-6: 0x738, 0x6B3,
+  0x6B2, 0x6B1, 0x241, 0x240, 0x086. The builder changes handle 2's entry at **0x42C78: 0x1AC8 -> 0x0864**
+  (consts.TX_ID_SITE / TX_ID_STOCK / TX_ID_PATCH; a new STOCK_BYTES_CHANGED entry, builder check 2.14 on the stock
+  image: the literal, its single loader, the single pointer to the table, the reader opcode, the stock entry, standard
+  IDs only and 0x219 not already listed; 7.8 reads the patch back, 7.17 holds the changed sites to the spec's list).
+  No other code changes: the cave calls can_transmit(2) as in 3.1.
+- **Stock's own use of handle 2**: the CCP measurement sender 0x22108, gated by 0xFFF8A87E bit 1 (CCP key 0x55AA at
+  standstill), never seen in a logged drive or an emulated stock run. On a patched unit that frame also goes out on
+  0x219 (owner decision, below).
+- **Why 0x219** (census 2026-12-17, 857 routes, 893 files, 0 read errors; scratchpad idcensus): absent on bus 0 and
+  bus 2 of every car on disk (CX-5 2022+: the owner's and eight testers'; CX-5 2021 KF; CX-5 KE; Mazda3 2017; CX-9
+  Oceania and 2025), from every DBC, the old upstream fingerprints and the module RX/TX tables read so far (DSC, PCM
+  PX2G and PW8G, radar, FSC, EPS, CMU). 0x21A is the race's base and unused by any ECU; 0x20A is used (CX-9 PCM, 67 Hz),
+  and 0x219, the next ID down, is free. No log exists for the first CX-9, Mazda6 or CX-8
+  (fingerprints only). Still outranking 0x219 on bus 0: 26 IDs, about 1327 frames/s (100 Hz 0x075 0x076 0x0FE 0x165
+  0x202 0x215; 83 Hz 0x086; 67 Hz 0x082; 50 Hz 0x078 0x079 0x0FD 0x130 0x131 0x167 0x200 0x203 0x211 0x217; 20 Hz
+  0x166; 10 Hz 0x050 0x091 0x09A 0x09D 0x09E; 5 Hz 0x09F; 2 Hz 0x09B), CX-9 about 1494/s (0x08A at 100 Hz, 0x20A).
+  At 500 kbit/s and about 0.25 ms a frame that is about a third of the bus at most, so the frame waits for a few of
+  them, never for a hold or a burst of the higher IDs. Now outranked by it: 0x240/0x241 (the EPS's own, 83 Hz),
+  0x21B-0x21F and 0x228, 0x25E, 0x260 (50 Hz) and about 75 IDs at 1-20 Hz, about 1000 frames/s in all, each delayed by
+  at most one 0x219 frame (0.25 ms) every 12 ms. On bus 2 every camera ID is above 0x219; the panda forwards the frame
+  there as it forwarded 0x6B2, and the camera's RX table does not list it.
+- **What a receiver sees**: BUILD 0x14 on page IDENT and the fast frame on 0x219; BUILD 0x13 and it on 0x6B2. The
+  checksum covers the ID, so a frame read on the other ID fails it (by 0x9D, every frame). The two mailboxes are
+  separate, so a 0x219 may now go out before the previous pair's 0x6B3; every receiver checks each frame on its own.
+
+## N2. 0x6B3 stays on 0x6B3
+
+No receiver deadline on 0x6B3 is shorter than a second: the SPEED page times out after 1 s, IDENT is needed once per
+run, TGT_CLAMP / AT_LIMIT count good frames in a row (a late or lost frame costs a count, never a trip). eps_flash
+reads IDENT on 0x6B3 (canio RX_IDS) for both builds. Moving it as well would put a second frame per pair above most of
+the bus for no receiver benefit. 0x6B3 keeps its mailbox (0x36) and table entry.
+
+## N3. Receivers: each build on its own ID, four periods
+
+panda (opendbc safety mazda_angle.h) and opendbc (car/mazda/angle.py) accept the fast frame on 0x219 from BUILD 0x14 and
+on 0x6B2 from BUILD 0x13 while cars move to V5.2. One sequence at a time: a frame on the other ID before any IDENT page
+restarts the sequence; once a good IDENT page names the build, the other ID is ignored; an IDENT page naming a build
+whose ID differs from the sequence's drops it. The freshness window is four frame periods (48 ms), not three: one
+bus-delayed period of margin over the unchanged 12 ms cadence. Stock firmware and torque mode are untouched: none of
+it runs outside the angle path, and the torque path reads neither ID.
+
+## N4. The retry of the first draft is gone
+
+The first 3.2 draft (cave 13550 bytes, state byte tx_retry at 0x062, TX_RETRY_MAX 6) rebuilt a handed-back 0x6B2 on the
+next tick, on 0x6B2. It is removed, not kept beside the move: on 0x219 the mailbox stays busy past the next divider
+tick only if frames below 0x219 hold the bus for 12 ms, which their rate (above) does not approach; a bus-off or a
+missing ACK fails every offer alike. The 2.5.4 hand-back stays the rule. 0x062 is padding again; before P1 the cave
+was 3.1's size (13514 bytes, 66 bytes left below CAL_ADDR 0x4F00C; cave fa802330) and differed from 3.1's in 3 bytes (the checksum ID 0x06B2 -> 0x0219,
+BUILD 0x13 -> 0x14). The retry's goldens (r32_busy_*, r32_bound, r32_restart, r32_closing, r32_other_refusals), its
+spec controls and its mutants are gone with it; the retry tree is kept outside the repository for reference.
+
+## N5. Vectors, controls
+
+- **Goldens** (tests/golden/rev27, regenerated): every 3.1 golden, tx_refused included, is 3.1's apart from page IDENT
+  (BUILD 0x14) and fast byte 7 (the checksum over 0x219): test_r32_only_the_fast_checksum_changes checks all 145.
+  tests/golden/rev31 stays the frozen 3.1 set; REV32 off reproduces it (test_r32_off_is_31_on_every_31_scenario).
+- **Controls** (tests/test_rev27.py with a firmware mutant, firmware/neg/apply.py --rev32): R32OldId (the checksum over
+  0x6B2, a 3.1 frame on the 3.2 build), killed on first_drive, tx_refused and gaps in the spec and on first_drive by the
+  emulated mutant (test_neg_direct). Builder: 2.14 refusals (stock entry not 0x6B2, the new ID already listed, a second
+  pointer to the table, a second loader of its literal, a spec TX_ID_PATCH that is not ADDR_FB_FAST << 2) and 7.17 (a
+  spec list without the transmit ID).
+- **Emulated** (cave 3.2, every golden through firmware/emu/ticks.py --golden-only): 145 goldens, 306870 ticks and the
+  14 seed goldens (22800 ticks), 0 spec and 0 golden mismatches.
+- **Closed loop** (emulator, whole TEST image 6cee1140, loop.py on drive 279, 50 s, 3625 cave calls): --m1 refuse and
+  --m1 good: 0 spec mismatches, stack 372, no watch overflow, watchdog quiet. Mailbox 0x35's ID register reads 0x0864
+  (0x219) on every one of its frames, 0x36's 0x1ACC (0x6B3); 3.1's image on the same run 0x1AC8 (0x6B2). Frames per
+  mailbox with refuse: 1073 / 1047, as on 3.1 (the retry draft: 1082 / 1056); good: 1125 / 1125.
+
+## N6. P1, the THETA trim (owner session sign-off 2026-12-17)
+
+Source: the high-speed review of 2026-12-17 (v51_highspeed_review_2026-12-17, 19 V5.1 drives on four cars). At speed
+the steady SAS - THETA offset per drive ranged from -0.71 to +0.84 deg (the reference latches once, and the EPS's own
+angle and the SAS drift apart by up to a degree over a drive). At 0.262 m of lane offset per degree that is up to
+0.22 m. The host steers the SAS; the EPS holds THETA. Owner, 2026-12-17: the trim in the firmware, no host-side trim,
+wire THETA trimmed, the learned value on a telemetry page, code constants, calibration unchanged.
+
+- **Rule** (spec stage_trim, called at the end of stage_feedback once the reference is latched and both monitors have
+  passed; cave.c stage_trim, inlined into stage_feedback). All words are integers. v = the speed word, sat 0..600.
+  - Quiet tick: v >= TRIM_V_LEARN (110, 55 km/h), SAS valid, |MOTOR_W| <= TRIM_W (16, 2.0 deg/s), |DRIVER_T| <= TRIM_T
+    (77, 3 counts of 0x240), |slot_consumed| <= TRIM_SLOT (300).
+  - trim = ssat(trim_q16, TRIM_MAX) on every read (TRIM_MAX = 16 << 16, 1 deg in Q16 sixteenths), so a corrupted word
+    acts as at most what learning could have stored.
+  - On a quiet tick: trim = ssat(trim + ssat(rtz((ssat(sas - theta16, 16) x 2^16 - trim) x TRIM_K_TAU, 16),
+    TRIM_SLEW), TRIM_MAX). TRIM_K_TAU 26 gives tau = 65536 / 26 = 2521 ticks = 10.08 s. TRIM_SLEW 210 per tick is 0.0501
+    deg/s. An error of 0.505 deg or more is slew-bound and a smaller one tau-bound. Errors below 2520 / 2^16 sixteenths
+    (0.0024 deg) round to a zero step (the dead band).
+  - trim_learn = quiet. k_q15 = sat((v - TRIM_V0) x TRIM_K_RECIP, 0, 2^15) with TRIM_V0 80 (40 km/h) and TRIM_K_RECIP
+    1093, so k is 0 at and below 40 km/h and 1.0 from 55 km/h. trim_app = rtz(k_q15 x rtz(trim, 8), 15) in 1/4096 deg
+    (|.| <= 4096). The return value is theta16 x A_PER_M16 + rtz(trim_app x A_PER_M16, 8) (A).
+  - Widths: |target - trim| <= 2^21 and x 26 < 2^26; k_q15 x 4096 <= 2^27. No product leaves s32.
+    width_proof.py carries a row per P1 site (theta_law, target, step, trim + step, the speed weight, the applied
+    trim, wire THETA) and its theta-in-A bound THETA_A now includes the trim's 160 A. One consequence of the wider
+    bound: a pinned r_q8 can exceed R_Q8_BOUND (unchanged, 3 x 2^15 x 10 x 256) only with |theta16| above 3 x 2^15 - 16,
+    which needs both m_rel and ref_m16 at their rails and the SAS invalid (a valid SAS unlatches long before); the
+    next call's state check takes state_fault (slot 0, disarmed, re-initialised, reason 13), as for any word out of range.
+- **Who reads what.** theta_law (the return value) feeds reset_loop's pin, stage_loop, the feed-forward's hold, the stall
+  term, ASSIST, the taper and TRACK_FAULT. The raw theta16 (state) feeds the latch, the mismatch monitor, the drift
+  monitor and the engage gate (GATE_TOL16). So the monitors that compare the EPS with the SAS cannot be quieted by the
+  trim, and the trim (at most 1 deg) stays inside latch_tol16 (1.5 deg).
+- **Reset.** theta_none() (every return without a reference: not latched, a mismatch or drift unlatch, a reference
+  out of bounds, no calibration before the latch) clears trim_q16, trim_app and trim_learn with theta16. The magic
+  init zeroes the whole block. An invalid SAS on one tick only stops learning (quiet false); the trim stays.
+- **State** (STATE_USED 0x0BC -> 0x0C4): trim_q16 s32 0x0BC, trim_app s16 0x0C0, trim_learn u8 0x0C2, 0x0C3 pad.
+- **Wire.** Fast frame THETA = ssat(theta16 + rtz(trim_app, 8), S16_SYM): the theta the law holds. 0x6B3 page TRIM
+  (page 4, TBAR's ID, unused since 2.8 round 3): bytes 4-5 TRIM = ssat(rtz(trim_q16, 8), 4096) s16 1/4096 deg, byte 6
+  bit 0 LEARN. PAGE_SEQ_32 = LOOP, MOTOR, LAW, TRIM, MOTOR, LAW, SPEED, IDENT (TRIM in the second LOOP slot). Layout
+  stays 5.
+- **Gate.** consts.trim_on() = REV27_LAW and REV30 and REV31 and REV32 and REV32_TRIM. With REV32_TRIM off the spec is
+  3.2 as first drafted (N1-N5), which the tests use as the reference ("law32pre").
+
+## N7. The state base in r13
+
+P1 made the cave 306 bytes too large for the window (0x4BB00..0x4F00C, 13580 bytes). Every ST-> access built the
+state base from a literal (mov.l @(disp,PC) plus the literal word). Now the base is a GCC global register variable:
+`register volatile struct cave_state *st_base __asm__("r13")`, and `#define ST st_base` (cave.h). The cave is 13390
+bytes, 190 left. cave.bin b83708f0b3c2ed3b719a09adf31cee452c27578f6fddece04eccf8f2572acc96.
+
+- tramp.S saves stock's r13 (`mov.l r13,@-r15`), loads STATE_BASE, calls angle_tick and restores r13 before the tail
+  jump. Stack there is 16 bytes (3.1: 12). The seed path never uses r13 (seed.o has no r13 instruction), and its stub
+  is unchanged.
+- Stack (cost.py, every corpus): 360 bytes below the entry SP including the trampoline (3.1: 364), seed 88 (as 3.1).
+  Worst steering tick 8945 cycles (3.1: 8880).
+- Builder (sh2a_scan): SymExec carries constant callee-saved registers listed in pass_const (13) into callees, as part
+  of the memo context, and the contract check compares a callee's r13 on return with the value passed in.
+  decode_cave(..., fixed={13: STATE_BASE}) resets the register file to the fixed values at every function start, label
+  and rts, so the linear decode resolves ST-> addresses as before (checks 4.16 BUILD_ID, 4.10a-c stack, 2.0b). The
+  WP6 review (firmware/review/addresses.py) fixes r13 per main-cave function the same way.
+- Emulator: cavemu.call() enters a function with r13 = STATE_BASE and checks r13 on return. cave_call (through the
+  trampoline) sets r13 to a marker and checks it comes back.
+
+## N8. Bit-identical to 3.1 below 40 km/h
+
+Argument: with v <= 80, k_q15 = sat((v - 80) x 1093, 0, 2^15) = 0, so trim_app = 0 and the return value is
+theta16 x A_PER_M16, which is 3.1's. Wire THETA is theta16 + rtz(0, 8) = 3.1's. Learning needs v >= 110, so the trim
+word does not move either. Neither stage_trim nor theta_none touches anything outside the trim words. The page cycle
+is the only other change: the second LOOP slot carries TRIM 0, LEARN 0.
+
+Checked (spec30/tests/test_rev27.py):
+- test_p1_below_40_is_31_on_every_low_speed_31_golden: every V5.1 golden (tests/golden/rev31, frozen) whose speed
+  word never exceeds 80, replayed with P1 on. Every tick is 3.1's (reasons, slots, stock writes, refusals, fast-frame
+  bytes 0-6 with THETA), apart from IDENT's BUILD, the fast checksum (0x219) and the TRIM slot, which shows TRIM 0 and
+  LEARN 0. That is 60 scenarios or more and more than 1000 TRIM frames.
+- test_p1_tick_identity_below_40 (one per golden): on every 5th tick at or below 40 km/h, the spec with P1 and without
+  it (law32pre) run one tick from the same memory, with the trim word set anywhere in +-1 deg or corrupt (0x7FFFFFFF).
+  Outputs, stock writes and the whole state block apart from the trim words (and 0x6B3 on a TRIM frame) are equal.
+- test_r32_only_the_fast_checksum_changes (under law32pre) and test_r32_off_is_31_on_every_31_scenario as before.
+
+## N9. Vectors, controls
+
+- **Goldens** (tests/golden/rev27, regenerated: the page cycle changed in every scenario that sends 0x6B3). There are 7
+  new P1 scenarios. p1_learn: 100 km/h with an SAS offset learned. p1_gates: each quiet condition broken in turn.
+  p1_clamp: the trim word poked to 0x00FF0000 and to -(17 << 16), clamped on read. p1_ramp: 30 -> 70 -> 30 km/h with a
+  learned trim, so k(v) rises and falls. p1_low: 30 km/h with a 1 deg trim word, nothing applied. p1_unlatch: stock
+  frames, STANDBY, a mismatch unlatch without a fault and a STATE_FAULT re-init, each clearing the trim. p1_monitor: a
+  1 deg trim with the SAS drifting, dropped by the drift monitor on the raw theta.
+- **Spec controls** (P1_CONTROLS; each breaks its golden, and each with its fault switched off is the spec):
+  P1WrongApplySpeed (k from 20 km/h) on p1_low, P1NoClamp on p1_clamp, P1MonitorTrimmed (both monitors on the
+  trimmed theta) on p1_monitor, P1NoUnlatchReset on p1_unlatch.
+- **Firmware mutants** (firmware/neg/apply.py --rev32): neg_r32_trim_apply_20, neg_r32_trim_no_clamp,
+  neg_r32_trim_monitor and neg_r32_trim_no_reset. Each is killed on its golden by the emulated mutant
+  (tests/test_neg_direct.py, 47 passed) and is on 8.2's ladder (proof/build_neg32.sh: 235 mutants, 25 not applicable,
+  as 3.1).
+- **Emulated** (cave b83708f0, firmware/emu/ticks.py --golden-only): 152 goldens, 326970 ticks, and the 14 seed
+  goldens (22800 ticks). 0 spec mismatches and 0 golden mismatches. Max stack 360.
+- **Spec suite** REV27=1: 683 passed, 66 skipped (the skips are the per-golden identity test on goldens with no tick
+  at or below 40 km/h).
+
+## N10. Evidence on logged drives and in closed loop
+
+- **The 19 review drives** (work/p1_evidence/drive_replay.py --emu --carry): each logged V5.1 tick is replayed through
+  the spec's stage_feedback and the emulated cave's, word for word: 0 mismatches over 5.96 M ticks (1.6 M of them
+  learning). The reference is
+  pinned to the logged THETA (the car's own latch) after every gap. The trim carries across STANDBY and stock-frame
+  gaps, as the firmware's reference does, and is cleared after a gap with reason 6 or 9. Results: lane offset at
+  >= 60 km/h 0.078 -> 0.024 m (weighted by time), worst drive 0.218 -> 0.065 m, as the review's floating-point model
+  predicted (0.024, worst 0.046). The applied trim is 0 at or below 40 km/h on every drive. Clearing the trim at every
+  gap instead (no --carry, pessimistic) gives 0.078 -> 0.039 m. The replay's own mismatch monitor (raw theta, as
+  V5.1) dropped the reference 3 times over the 19 drives.
+- **Closed loop** (work/p1_evidence/closedloop_trim.py; the emulated cave of TEST image 64d140e7 in rev4 Loop2 on
+  v2_nom, with the spec as witness and the C4 limits on the emulator). Cases: hold, 3 deg steps and a 2 deg 0.3 Hz sine
+  at 100 km/h; a 35 -> 60 -> 35 km/h ramp with a 1 deg sine; each with the trim word held at 0, +1 deg and -1 deg from
+  2 s (a 1 deg step in one tick, worse than learning can make) and free. Results: 0 spec mismatches, 0 C4
+  violations, no TRACK_FAULT, no fault, no steering lost, mismatch counter 0 throughout. AT_LIMIT duty is within 1.5
+  points of the trim-0 run. On the ramp the applied trim moves at most 0.10 deg/s and is 0 at or below 40 km/h.
+  With an EPS - SAS offset of +-0.8 deg (Loop2 ref_offset) at 100 km/h, the trim held at 0 (3.1's behaviour) leaves
+  0.75-0.81 deg of SAS error, and the free trim learns -0.77 / +0.77 deg and the error falls to 0 (at the SAS
+  resolution).
+- **Panda.** mazda_angle.h reads only the fast frame's flags and counter, never THETA; its angle limits use the SAS
+  (0x082). Its margins do not depend on the trim.

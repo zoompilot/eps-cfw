@@ -82,6 +82,10 @@ CRC_B = (0x10000, 0x1FFE0, 0x1FFE4)
 SUM = (0x0C000, 0x5FF80, 0x5FF80)                  # 16-bit sum of BE halfwords, checked by 0x5CF50 at start [read]
 CRC_RESIDUE = 0xC704DD7B                           # literal 0x5C37C / 0x5C5A0 [read]
 KEY_LO, KEY_HI, KEY = 0x0C000, 0x5FFFE, 0x4837     # boot app_valid_check 0x2102 [read]
+# revision 3.2 (BUILD 0x14): can_transmit's ID table [read]: literal 0x38DB8 = 0x42C74, read only by `mov.w @(r0,r2),r13` at
+# 0x38C44 (ID << 2 of each handle, written to the mailbox's ID register on every send); the spec names the one entry it
+# changes (consts.TX_ID_SITE, handle 2). Specs without TX_ID_SITE build exactly as before.
+TXID_LIT, TXID_TABLE, TXID_READER = 0x38DB8, 0x42C74, 0x38C44
 CAVE_GAP_LO, INIT_BYTE = 0x4BAB1, 0x4BAB0          # one-byte init-data section 0x4BAB0 (0x00); gap erased [read]
 CAVE_FLASH_END = 0x50000
 RAM_BLOCK = (0xFFF85D00, 0xFFF86000)
@@ -332,7 +336,7 @@ class Build:
     # revision 2.8: the 2.7 block layout (consts.REV27_LAYOUT) leaves 21 CAL_DEFAULT fields and the derived words
     # consts.DEAD_27_DERIVED out of the block; 5.5, 5.8 and 5.9 compare only what the block carries. False for every
     # spec before 2.8, whose checks are unchanged.
-    self.r28 = (C.BUILD_ID in (0x10, 0x11, 0x12) and C.CAL_VERSION == 12 and getattr(C, "R_TRACK_FAULT", None) == 15
+    self.r28 = (C.BUILD_ID in (0x10, 0x11, 0x12, 0x13, 0x14) and C.CAL_VERSION == 12 and getattr(C, "R_TRACK_FAULT", None) == 15
                 and getattr(C, "REV27_LAYOUT", False) is True)
     if self.a.wp6_review is None:   # firmware/review is the review of the 2.9 cave (research pin wp6_review_29_f4a8a6fa)
       self.a.wp6_review = DEF_REVIEW
@@ -412,6 +416,25 @@ class Build:
               f"`jsr/n @r{rn}` at {C.SEED_CALL_SITE:#x}",
               f"literal {S.u32(st, lit):#010x}, insns {st[ins:ins + 4].hex()}, mov.l loads {lpc:#x}",
               f"{st[ins:ins + 4].hex()}: mov.l @({lit:#x},pc),r{rn}; jsr/n @r{rn}")
+    if getattr(C, "TX_ID_SITE", None) is not None:
+      # revision 3.2: the ID-table entry the spec rewrites is handle TX_HANDLE_FAST's in can_transmit's table, holds the
+      # stock ID (standard frame, RTR 0, ID << 2), and the reader at 0x38C44 loads that table through literal 0x38DB8
+      ids = [S.u16(st, TXID_TABLE + 2 * i) for i in range(7)]
+      # every PC-relative mov.l in the image that loads literal 0x38DB8 (brute force over all halfwords): only 0x38C36
+      # `mov.l @(0x38DB8,pc),r2`, whose r2 indexes the table in `mov.w @(r0,r2),r13` at 0x38C44; and no other word in
+      # the image (any 2-byte alignment) holds the table's address
+      lds = [a for a in range(0x8000, SIZE, 2) if S.u16(st, a) >> 12 == 0xD and (a & ~3) + 4 + 4 * (S.u16(st, a) & 0xFF) == TXID_LIT]
+      ptrs = [a for a in range(0, SIZE - 3, 2) if S.u32(st, a) == TXID_TABLE]
+      self.need(S.u32(st, TXID_LIT) == TXID_TABLE and lds == [0x38C36] and S.u16(st, 0x38C36) == 0xD260 and
+                ptrs == [TXID_LIT] and S.u16(st, TXID_READER) == 0x0D2D and
+                C.TX_ID_SITE == TXID_TABLE + 2 * C.TX_HANDLE_FAST and st[C.TX_ID_SITE:C.TX_ID_SITE + 2] == C.TX_ID_STOCK and
+                S.u16(st, C.TX_ID_SITE) == C.ADDR_FB_FAST_31 << 2 and ids.count(C.ADDR_FB_FAST_31 << 2) == 1 and
+                all(i & 0xE003 == 0 for i in ids) and (C.ADDR_FB_FAST << 2) not in ids and
+                C.TX_ID_PATCH == (C.ADDR_FB_FAST << 2).to_bytes(2, "big") and 0 < C.ADDR_FB_FAST < 0x800, "2.14",
+                f"transmit ID table {TXID_TABLE:#x} (literal {TXID_LIT:#x}, reader {TXID_READER:#x}): handle "
+                f"{C.TX_HANDLE_FAST} at {C.TX_ID_SITE:#x} is {C.ADDR_FB_FAST_31:#x} << 2, standard IDs only, the new ID "
+                f"{C.ADDR_FB_FAST:#x} not yet in it", f"table {[hex(i) for i in ids]}",
+                f"{[hex(i >> 2) for i in ids]}; {C.TX_ID_SITE:#x}: {C.TX_ID_STOCK.hex()} -> {C.TX_ID_PATCH.hex()}")
     bad = [(hex(a), st[a:a + len(v)].hex(), v.hex()) for a, v in C.PINNED_STOCK_WORDS if st[a:a + len(v)] != v]
     self.need(not bad, "2.12", "pinned stock words (consts.PINNED_STOCK_WORDS) hold their stock values in the input",
               f"{bad}", "; ".join(f"{a:#x} = {v.hex()}" for a, v in C.PINNED_STOCK_WORDS))
@@ -632,7 +655,7 @@ class Build:
     blob, syms = self.cave_blob, self.cave_elf["symbols"]
     base, tend = self.text
     fstarts = sorted(v for k, v in syms.items() if base <= v < tend)
-    r = S.decode_cave(blob, base, tend, fstarts)
+    r = S.decode_cave(blob, base, tend, fstarts, fixed={13: C.STATE_BASE})    # revision 3.2: cave.h st_base
     self.cave_decode = r
     self.need(not r["problems"], "4.8", "stdlib decoder: every .text byte is an instruction, a literal pool word or a "
               "switch table; every branch lands on an instruction", f"{r['problems'][:5]}",
@@ -821,6 +844,7 @@ class Build:
       X = S.SymExec(self.cave_blob, self.text[0], self.text[1], dec, fstarts,
                     {C.CAN_TRANSMIT: "can_transmit", C.LKAS_OUTPUT: "lkas_output", C.SEED_HOOK_STOCK: "0x4B734"},
                     (self.text[0], self.rodata[1]))
+      X.pass_const = (13,)        # revision 3.2: r13 = STATE_BASE through the cave (cave.h st_base, set by tramp.S)
       _SYM_CACHE[key] = (X, {k: X.entry(v) for k, v in ents.items()})
     X, sym = _SYM_CACHE[key]
     self.symx, self.sym = X, sym
@@ -1193,11 +1217,14 @@ class Build:
       put("cave rodata", self.text[1], self.cave_blob[tl:], b"\xff" * rl)
     put("calibration", C.CAL_ADDR, self.cal_blob, b"\xff" * len(self.cal_blob))
     put("software ID", C.SWID_PATCH_ADDR, bytes([C.SWID_PATCH_BYTE]), bytes([C.SWID_STOCK_BYTE]))
+    if getattr(C, "TX_ID_SITE", None) is not None:
+      put("transmit ID", C.TX_ID_SITE, C.TX_ID_PATCH, C.TX_ID_STOCK)   # revision 3.2: handle 2's ID, 0x6B2 -> 0x219
     before = {n: bytes(img[a:a + k]) for n, a, k in (("crc_a", CRC_A[2], 4), ("crc_b", CRC_B[2], 4), ("sum16", SUM[2], 2))}
     seal(img, SEAL_ORDER)
     for n, a, k in (("crc_a", CRC_A[2], 4), ("crc_b", CRC_B[2], 4), ("sum16", SUM[2], 2)):
       self.sites.append((f"checksum word {n}", a, k, before[n], bytes(img[a:a + k])))
-    self.ok("6.1", "writes: hook literal, seed hook literal, cave code, cave rodata, calibration, software ID; "
+    self.ok("6.1", "writes: hook literal, seed hook literal, cave code, cave rodata, calibration, software ID, "
+            "transmit ID (revision 3.2 specs); "
             "re-sealed CRC-A, CRC-B, then SUM-16", f"order {SEAL_ORDER}")
     self.img = img
 
@@ -1223,10 +1250,12 @@ class Build:
       if i in attributed:
         per[attributed[i]] = per.get(attributed[i], 0) + 1
     self.need(not unatt, "7.3", "every changed byte attributed to {hook literal, seed hook literal, cave code, cave "
-              "rodata, calibration, software ID, checksum words}", f"{len(unatt)} unattributed from {unatt[0]:#x}" if unatt else "",
+              "rodata, calibration, software ID, transmit ID, checksum words}", f"{len(unatt)} unattributed from {unatt[0]:#x}" if unatt else "",
               f"{len(diffs)} changed: " + ", ".join(f"{k} {v}" for k, v in per.items()))
     allowed_names = {"hook literal", "seed hook literal", "cave code", "cave rodata", "calibration", "software ID",
                      "checksum word crc_a", "checksum word crc_b", "checksum word sum16"}
+    if getattr(C, "TX_ID_SITE", None) is not None:
+      allowed_names.add("transmit ID")
     self.need({nm for _, _, nm in groups} <= allowed_names, "7.4", "only the declared sites exist",
               f"{sorted({nm for _, _, nm in groups} - allowed_names)}")
     m_st, m_im = bytearray(st), bytearray(img)
@@ -1244,8 +1273,10 @@ class Build:
     self.need(img[self.text[0]:self.rodata[1]] == self.cave_blob and img[C.CAL_ADDR:C.CAL_ADDR + C.CAL_LENGTH] == self.cal_blob
               and S.u32(img, C.HOOK_LITERAL) == self.entries["main"] == self.text[0]
               and S.u32(img, C.SEED_HOOK_LITERAL) == self.entries["seed"]
-              and img[C.SWID_PATCH_ADDR] == C.SWID_PATCH_BYTE, "7.8",
-              "cave, calibration, both hook literals and software ID read back as intended", "read-back differs",
+              and img[C.SWID_PATCH_ADDR] == C.SWID_PATCH_BYTE
+              and (getattr(C, "TX_ID_SITE", None) is None or img[C.TX_ID_SITE:C.TX_ID_SITE + 2] == C.TX_ID_PATCH), "7.8",
+              "cave, calibration, both hook literals, software ID (and the transmit ID, 3.2) read back as intended",
+              "read-back differs",
               f"{C.HOOK_LITERAL:#x} = {self.entries['main']:#010x}, {C.SEED_HOOK_LITERAL:#x} = {self.entries['seed']:#010x}")
     seals = verify_seals(img)
     self.need(all(s[3] for s in seals), "7.9", "all four seals verify on the output (own implementation)",
@@ -1305,7 +1336,7 @@ class Build:
     changed_out = sorted({i for i in diffs if not (lo_w <= i < hi_w)})
     covered = all(any(a <= i < a + 4 for a in spec_sites) for i in changed_out)
     self.need(outside_w == spec_sites and covered, "7.17", "outside the cave window the changed sites are exactly "
-              "consts.STOCK_BYTES_CHANGED (SWID, seed hook literal, main hook literal, sum word)",
+              "consts.STOCK_BYTES_CHANGED (SWID, seed hook literal, main hook literal, sum word; 3.2: transmit ID)",
               f"builder sites {[hex(a) for a in outside_w]}, spec {[hex(a) for a in spec_sites]}, changed bytes "
               f"{[hex(i) for i in changed_out]}", ", ".join(f"{i:#x}" for i in changed_out))
     bad = [(hex(a), img[a:a + len(v)].hex()) for a, v in C.PINNED_STOCK_WORDS if img[a:a + len(v)] != v]
@@ -1448,6 +1479,9 @@ class Build:
       (C.SEED_HOOK_LITERAL, C.SEED_HOOK_LITERAL + 3, f"seed hook literal: {C.SEED_HOOK_STOCK:#010x} -> "
        f"{self.entries['seed']:#010x} (read by {C.SEED_CALL_SITE - 2:#x}, called by jsr/n at {C.SEED_CALL_SITE:#x})"),
       (C.HOOK_LITERAL, C.HOOK_LITERAL + 3, f"hook literal: {C.LKAS_OUTPUT:#010x} -> {self.entries['main']:#010x}"),
+      *([(C.TX_ID_SITE, C.TX_ID_SITE + 1, f"transmit ID table, handle {C.TX_HANDLE_FAST}: {C.ADDR_FB_FAST_31:#x} -> "
+          f"{C.ADDR_FB_FAST:#x} (ID << 2: {C.TX_ID_STOCK.hex()} -> {C.TX_ID_PATCH.hex()})")]
+        if getattr(C, "TX_ID_SITE", None) is not None else []),
       (0x4BAB0, 0x4BAB0, "stock init-data byte 0x00 (untouched)"),
       (0x4BAB1, 0x4BAFF, "erased gap (untouched)"),
       (tx0, tx1 - 1, f"cave .text ({tx1 - tx0} bytes; cave_entry {tx0:#x}, seed_entry {self.entries['seed']:#x}, "

@@ -551,6 +551,37 @@ R9B_APPROVED = ("auth_step_q16", "law_up_q16", "law_release_n", "w_ref_max", "se
                 "h_k_q16", "h_up_q16", "h_dmin", "h_n", "law_stock_n", "tc_n", "ast_t", "ast_a")
 
 
+# Revision 3.1 (V5.1, v51_2026-12-14/dropout D4): cal_target_r9c = cal_target_r9b plus two tables. Owner session
+# sign-off 2026-12-15 (confirmed_cals.DECISION_31).
+# - ffcap_d at the stock limit's floor (862) from 40 km/h up: with 3.1's clamp to dlim the capped part alone can no
+#   longer ask for more than the stock limit allows at any speed from 40 km/h (r9b: 1400 at 40, 2208 above).
+# - ks_q16 at the knots from 40 km/h up: 18432, 20480, 26624, 34406 (about 45 / 50 / 65 / 84 output units per deg at
+#   40 / 60 / 80 / 120 km/h), a fit to hands-off holds in the 15 logged drives (r9b = r8q's 24688, 34592, 31328,
+#   43076). The x 0.75 scale first proposed on 2026-12-14 is withdrawn: the result turned on the scale (x 0.52 trips
+#   the nominal plant, x 0.68 the 0.6 plant).
+R9C_CHANGES = dict(
+  ffcap_d=[650, 900, 862, 862, 862, 862],
+  ks_q16=[15324, 18729, 18432, 20480, 26624, 34406],
+)
+_R9C_TAG = ("[proposed 2026-12-15, owner-pending] cal_target_r9c: rev 3.1 (ffcap_d at the stock limit's floor from "
+            "40 km/h up, ks_q16 fitted to logged hands-off holds from 40 km/h up)")
+
+
+def _r9c():
+  """cal_target_r9c: owner session sign-off 2026-12-15 (confirmed_cals.DECISION_31). cal_target_r9b with
+  R9C_CHANGES. The block claims the pinned set cal_target_r9c, every field: r9b's confirmed tags re-named to it, the
+  two changed tables tagged confirmed."""
+  name = "cal_target_r9c"
+  o, t = _r9b()
+  o, t = dict(o), dict(t)
+  for k in list(t):
+    t[k] = t[k].replace(f"{K.CONFIRMED_TAG} cal_target_r9b:", f"{K.CONFIRMED_TAG} {name}: (r9b value)")
+  for k, v in R9C_CHANGES.items():
+    o[k] = list(v)
+    t[k] = f"{K.CONFIRMED_TAG} {name}: [{K.DECISION_31}] {_R9C_TAG.replace('owner-pending', 'owner-approved 2026-12-15')}"
+  return o, t
+
+
 def _delta(base, delta, tag):
   """cal_target_r5 with `delta` applied; every changed field re-tagged (owner-pending), the rest keep r5's tags."""
   o, t = _r5(base)
@@ -610,6 +641,7 @@ if C.REV27_LAW:     # revision 2.7 TRIAL proposal (r8q tracking + override / sle
   SOURCES["cal_target_r9a"] = _r9a
   SOURCES["cal_target_r9a_swing"] = _r9a_swing
   SOURCES["cal_target_r9b"] = _r9b
+  SOURCES["cal_target_r9c"] = _r9c      # revision 3.1, owner sign-off 2026-12-15
 
 
 def overrides(name):

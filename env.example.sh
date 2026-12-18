@@ -5,7 +5,7 @@
 #
 # Copy to env.sh (ignored by git), fill in your own paths, then `. ./env.sh`. See README "Inputs".
 R=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)
-export EPS_SPEC_DIR=$R/spec30                       # spec revision 3.0 (V5); always set it
+export EPS_SPEC_DIR=$R/spec30                       # spec revision 3.2 (V5.2); always set it
 export EPS_STOCK_IMAGE=/path/to/your/KSD5-3210X-C-00_backup.bin   # required, sha256 a7cb3861...6528c
 export SH_TC=/path/to/sh-elf/install                # sh-elf gcc + binutils prefix (bin/sh-elf-gcc ...)
 # SH-2A emulator: the builder's review step (check 4.18) and every emulator run

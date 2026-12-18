@@ -191,10 +191,12 @@ def forbidden_class(h, h2=None):
   return None
 
 
-def decode_cave(blob, base, text_end, func_starts):
+def decode_cave(blob, base, text_end, func_starts, fixed=None):
   """Decode the cave's .text [base, text_end) linearly per function, separating literal pools and byte switch tables.
 
   func_starts: sorted code addresses where decoding restarts (function symbols).
+  fixed: {register: value} a register holds at every function start and branch target (revision 3.2: r13 =
+    STATE_BASE, cave.h st_base); a write to it drops it until the next restart, as for any register.
   -> dict with
     insns:   {addr: (h, h2_or_None, length)}
     pools:   {addr: (size, value)}            literal words loaded PC-relative
@@ -292,12 +294,12 @@ def decode_cave(blob, base, text_end, func_starts):
   for t in labels:
     if base <= t < text_end and t not in insns:
       problems.append(f"branch target {t:#x} is not a decoded instruction start")
-  reg = {}
+  reg = dict(fixed or {})
   prev = None
   for a in sorted(insns):
     h, h2, n = insns[a]
     if a in labels or (prev is not None and prev + insns[prev][2] != a):
-      reg = {}
+      reg = dict(fixed or {})
     prev = a
     why = forbidden_class(h, h2)
     if why:
@@ -422,7 +424,7 @@ def decode_cave(blob, base, text_end, func_starts):
       continue
     if h in (0x000B, 0x006B, 0x0009, 0x0008, 0x0018, 0x0028, 0x0048, 0x0058) or (top == 0 and lo8 == 0x7B):
       if h in (0x000B, 0x006B) or lo8 == 0x7B:
-        reg = {}
+        reg = dict(fixed or {})
       continue
     if top == 0xB:                                           # bsr
       for r in range(8):
@@ -465,7 +467,7 @@ def decode_cave(blob, base, text_end, func_starts):
     dropped = True
     for r in (N, M, 0):
       reg.pop(r, None)
-  return {"insns": insns, "pools": pools, "tables": tables, "consts": consts, "access": access, "branches": branches,
+  return {"fixed": dict(fixed or {}), "insns": insns, "pools": pools, "tables": tables, "consts": consts, "access": access, "branches": branches,
           "forbidden": forbidden, "problems": problems, "starts": starts}
 
 
@@ -481,13 +483,14 @@ def const_byte_stores(blob, base, dec, lo, hi, ea_want):
   for t, (ln, bpc, targets) in tables.items():
     for x in targets:
       braf_of[x] = bpc
-  reg, vals, prev = {}, set(), None
+  fixed = dec.get("fixed") or {}
+  reg, vals, prev = dict(fixed), set(), None
   for a in sorted(x for x in insns if lo <= x < hi):
     h, h2, n = insns[a]
     if a in braf_of:
       reg = dict(carry.get(braf_of[a], {}))
     elif a in labels or (prev is not None and prev + insns[prev][2] != a):
-      reg = {}
+      reg = dict(fixed)
     prev = a
     N, M, lo4 = (h >> 8) & 0xF, (h >> 4) & 0xF, h & 0xF
     if h & 0xF0FF == 0x0023:                                 # braf Rn: remember the state for its targets
@@ -611,6 +614,12 @@ class SymExec:
     for t, (ln, bpc, targets) in dec["tables"].items():
       self.tables[bpc] = list(targets)
     self.memo, self.active = {}, []
+    # revision 3.2 (cave.h st_base): callee-saved registers that may carry a constant into callees. A callee entered
+    # with one of them holding a constant ("c", v) sees that constant (so its r13-relative state accesses resolve), and
+    # must return with it unchanged (the contract compares with the value on entry); any other value is the caller's
+    # ("e", k) marker as before.
+    self.pass_const = ()
+    self._want = {}
 
   # ---- helpers -------------------------------------------------------------------------------------------------------
   def func_of(self, a):
@@ -916,7 +925,7 @@ class SymExec:
 
   def _contract(self, S, f, pc, st, entry_sp):
     for k in self.CALLEE_SAVED:
-      if st["r"][k] != ("e", k):
+      if st["r"][k] != self._want.get(f, {}).get(k, ("e", k)):
         S.contract.add((f, pc, f"r{k}", str(st["r"][k])))
     if st["r"][15] != entry_sp:
       S.contract.add((f, pc, "r15", str(st["r"][15])))
@@ -964,7 +973,9 @@ class SymExec:
     sargs = ()
     if sp is not None and sp[0] == "s":
       sargs = tuple((o - sp[1], clean(caller_st["stk"].get(o))) for o in range(sp[1], sp[1] + 16, 4))
-    ctx = (f, tuple(clean(caller_st["r"][k]) for k in (4, 5, 6, 7)), clean(sp), sargs)
+    pc_ = tuple((k, caller_st["r"][k]) for k in self.pass_const
+                if caller_st["r"][k] is not None and caller_st["r"][k][0] == "c")
+    ctx = (f, tuple(clean(caller_st["r"][k]) for k in (4, 5, 6, 7)), clean(sp), sargs, pc_)
     if ctx in self.memo:
       return self.memo[ctx]
     if f in self.active:
@@ -978,6 +989,10 @@ class SymExec:
       r[k] = v
     for k in self.CALLEE_SAVED:
       r[k] = ("e", k)
+    for k, v in pc_:
+      r[k] = v
+    want_prev = self._want.get(f)
+    self._want[f] = {k: r[k] for k in self.CALLEE_SAVED}
     r[15] = ctx[2]
     stk = {}
     if ctx[2] is not None and ctx[2][0] == "s":
@@ -985,6 +1000,10 @@ class SymExec:
         if v is not None:
           stk[ctx[2][1] + d] = v
     S = self.run(f, {"r": r, "pr": ("e", "pr"), "t": None, "stk": stk}, ctx[2])
+    if want_prev is None:
+      self._want.pop(f, None)
+    else:
+      self._want[f] = want_prev
     self.active.pop()
     self.memo[ctx] = S
     return S

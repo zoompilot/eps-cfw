@@ -46,11 +46,14 @@ assert (getattr(C, "REV27_LAW", False) is True and getattr(C, "REV27_LAYOUT", Fa
         and C.RL_RELEASE_D_MAX == 8 and C.R_SLEW == 14 and not hasattr(C, "YIELD_TX_K")
         and C.STATE_FIELDS.get("mon_slot") == (0x086, "s16") and C.STATE_FIELDS.get("mon_cmp") == (0x088, "u16")
         and "yld" not in C.STATE_FIELDS and C.STATE_FIELDS.get("hands") == (0x0A4, "u8")
-        and C.STATE_FIELDS.get("hand_ctr") == (0x0A5, "u8") and C.STATE_USED == 0x0BC and "rhold" not in C.STATE_FIELDS and C.STATE_FIELDS.get("s_fall") == (0x0B5, "u8") and C.STATE_FIELDS.get("stall_s") == (0x0B6, "s16") and C.STATE_FIELDS.get("latch_sum") == (0x0B8, "s16") and C.REV30 is True and (C.STALL_W, C.STALL_E_A, C.STALL_STEP, C.STALL_DECAY, C.LATCH_AVG_SHIFT) == (80, 800, 8, 32, 4) and C.ID_AT_LIMIT == 8 and C.STATE_FIELDS.get("dr_ctr") == (0x0B4, "u8") and (C.DR_N, C.DR_ADD16, C.TC_HOLD_T) == (250, 24, 384) and C.STATE_FIELDS.get("tc_ctr") == (0x0B0, "u16") and C.STATE_FIELDS.get("tcf") == (0x0B2, "u8") and C.R_TRACK_FAULT == 15 and C.TC_CTR_BOUND == 251 and C.TC_TRIPS_MAX == 2 and C.STATE_FIELDS.get("tc_trips") == (0x0B3, "u8") and C.STATE_FIELDS.get("tk") == (0x1FC, "u8") and C.STATE_FIELDS.get("tk_cmp") == (0x1FD, "u8") and C.TK_KEEP_OFF == 0x1FC and C.GATE_TOL16 == 36 and "tc_st" not in C.STATE_FIELDS and C.TC_BAND_A == (3200, 1600, 800, 480, 320, 240) and C.TC_STALL_A == (0, 6400, 960, 544, 544, 480) and (C.TC_FRAC_Q8, C.TC_KW, C.TC_V0, C.TC_W, C.AST_DB) == (179, 2, 12, 16, 480) and C.STATE_FIELDS.get("blend") == (0x0A8, "s32") and C.STATE_FIELDS.get("gh") == (0x0AC, "s32")
+        and C.STATE_FIELDS.get("hand_ctr") == (0x0A5, "u8") and C.STATE_USED == 0x0C4 and "rhold" not in C.STATE_FIELDS and C.STATE_FIELDS.get("s_fall") == (0x0B5, "u8") and C.STATE_FIELDS.get("stall_s") == (0x0B6, "s16") and C.STATE_FIELDS.get("latch_sum") == (0x0B8, "s16") and C.REV30 is True and getattr(C, "REV31", False) is True and getattr(C, "REV32", False) is True and "tx_retry" not in C.STATE_FIELDS and (C.ADDR_FB_FAST, getattr(C, "ADDR_FB_FAST_31", None), C.ADDR_FB_SLOW) == (0x219, 0x6B2, 0x6B3) and C.TX_ID_SITE == 0x42C78 and C.TX_ID_PATCH == bytes.fromhex("0864") and (getattr(C, "I_FAST", 0), getattr(C, "I_FAST_E_A", 0), getattr(C, "I_ZC", 0)) == (4, 320, 100) and (C.STALL_W, C.STALL_E_A, C.STALL_STEP, C.STALL_DECAY, C.STALL_LEAD, C.LATCH_AVG_SHIFT) == (80, 800, 8, 32, 8, 4) and C.ID_AT_LIMIT == 8 and C.STATE_FIELDS.get("dr_ctr") == (0x0B4, "u8") and (C.DR_N, C.DR_ADD16, C.TC_HOLD_T) == (250, 24, 384) and C.STATE_FIELDS.get("tc_ctr") == (0x0B0, "u16") and C.STATE_FIELDS.get("tcf") == (0x0B2, "u8") and C.R_TRACK_FAULT == 15 and C.TC_CTR_BOUND == 251 and C.TC_TRIPS_MAX == 2 and C.STATE_FIELDS.get("tc_trips") == (0x0B3, "u8") and C.STATE_FIELDS.get("tk") == (0x1FC, "u8") and C.STATE_FIELDS.get("tk_cmp") == (0x1FD, "u8") and C.TK_KEEP_OFF == 0x1FC and C.GATE_TOL16 == 36 and "tc_st" not in C.STATE_FIELDS and C.TC_BAND_A == (3200, 1600, 800, 480, 320, 240) and C.TC_STALL_A == (0, 6400, 960, 544, 544, 480) and (C.TC_FRAC_Q8, C.TC_KW, C.TC_V0, C.TC_W, C.AST_DB) == (179, 2, 12, 16, 480) and C.STATE_FIELDS.get("blend") == (0x0A8, "s32") and C.STATE_FIELDS.get("gh") == (0x0AC, "s32")
         and "law_latch_n" not in C.CAL_OFFSETS and "law_hi" not in C.CAL_OFFSETS and C.HAND_OVER_TICKS == 350
-        and C.CAL_VERSION == 12 and C.LAYOUT_VERSION == 5 and C.BUILD_ID == 0x12
+        and C.CAL_VERSION == 12 and C.LAYOUT_VERSION == 5 and C.BUILD_ID == 0x14
         and C.KNOT_TABLES[-3:] == ("ffcap_d", "kv_q16", "ast_a")
         and C.PAGE_SEQ == (C.PAGE_LOOP, C.PAGE_MOTOR, C.PAGE_LAW, C.PAGE_LOOP, C.PAGE_MOTOR, C.PAGE_LAW, C.PAGE_SPEED, C.PAGE_IDENT)
+        and C.trim_on() and C.page_seq() == C.PAGE_SEQ_32 == (C.PAGE_LOOP, C.PAGE_MOTOR, C.PAGE_LAW, C.PAGE_TRIM, C.PAGE_MOTOR, C.PAGE_LAW, C.PAGE_SPEED, C.PAGE_IDENT) and C.PAGE_TRIM == 4
+        and C.STATE_FIELDS.get("trim_q16") == (0x0BC, "s32") and C.STATE_FIELDS.get("trim_app") == (0x0C0, "s16") and C.STATE_FIELDS.get("trim_learn") == (0x0C2, "u8")
+        and (C.TRIM_V_LEARN, C.TRIM_W, C.TRIM_T, C.TRIM_SLOT, C.TRIM_K_TAU, C.TRIM_SLEW, C.TRIM_MAX, C.TRIM_V0, C.TRIM_K_RECIP, C.TRIM_Q15) == (110, 16, 77, 300, 26, 210, 16 << 16, 80, 1093, 1 << 15)
         and not any(k in C.CAL_OFFSETS for k in C.DEAD_28_SCALARS + C.DEAD_28_TABLES + C.DEAD_28_YLD) and C.STEER_WORDS[-3:] == ("law_stock_n", "tc_n", "ast_t") and C.CAL_BOUNDS["h_dmin"][:2] == (0, 64) and C.CAL_BOUNDS["law_stock_n"][:2] == (1, 350) and C.STATE_FIELDS.get("h_ctr") == (0x0A6, "u8")
         and "law_t0" not in C.CAL_OFFSETS and "kp_pd_q16" not in C.CAL_OFFSETS and "rl_d" not in C.CAL_OFFSETS
         and getattr(C, "WOP_NH", 0) == 11 and getattr(C, "WOP_FIR_SHIFT", 0) == 6
@@ -64,7 +67,7 @@ assert (getattr(C, "REV27_LAW", False) is True and getattr(C, "REV27_LAYOUT", Fa
         and C.CAL_ADDR == 0x4F00C and C.CAL_LENGTH == 4084 and C.CAL_ADDR + C.CAL_LENGTH + C.CAL_RESERVE == C.CAVE_END + 1
         and C.STATE_SIZE == 0x200 and "permit" in C.STATE_FIELDS and "range_ix" in C.STATE_FIELDS
         and hasattr(C, "SEED_BASE") and hasattr(C, "IO_WORDS") and C.SCRUB_HALFWORDS == 64), \
-  f"{SPEC} is not spec revision 2.7 trial; the cave sources are 3.0 (BUILD 0x12; set EPS_SPEC_DIR to spec30)"
+  f"{SPEC} is not spec revision 2.7 trial; the cave sources are 3.2 (BUILD 0x14; set EPS_SPEC_DIR to spec30)"
 SPEC_SHA = hashlib.sha256(open(os.path.join(SPEC, "consts.py"), "rb").read()).hexdigest()
 
 IMG = os.environ.get("EPS_STOCK_IMAGE", "")   # your own stock image backup (read only)
@@ -94,7 +97,11 @@ def image_tx_api():
   n = 7
   ids = [h(ids_tab + 2 * i) >> 2 for i in range(n)]
   out = {}
-  for name, cid in (("6B2", C.ADDR_FB_FAST), ("6B3", C.ADDR_FB_SLOW)):
+  # revision 3.2: the stock table still holds 0x6B2 for handle 2 (the builder rewrites that entry to C.ADDR_FB_FAST,
+  # consts.TX_ID_SITE); the handle is found by its stock ID
+  assert ids_tab + 2 * C.TX_HANDLE_FAST == C.TX_ID_SITE and struct.unpack_from(">H", b, C.TX_ID_SITE)[0] == \
+    int.from_bytes(C.TX_ID_STOCK, "big") == C.ADDR_FB_FAST_31 << 2
+  for name, cid in (("6B2", C.ADDR_FB_FAST_31), ("6B3", C.ADDR_FB_SLOW)):
     assert ids.count(cid) == 1, (hex(cid), ids)
     hnd = ids.index(cid)
     assert b[dlc_tab + hnd] == 8
@@ -299,13 +306,13 @@ def main():
   for nm in ("ADDR_FB_FAST", "ADDR_FB_SLOW", "REQ_ZERO", "MARKER", "MODE_STANDBY", "MODE_DRIVE", "TX_FAST_PERIOD",
              "CTR_RESTART", "FB_RUNNING", "FB_REF_LATCHED", "FB_ARMED", "FB_FAULT", "ID_D_SAT", "ID_RL_ACTIVE",
              "ID_STOCK_CLIP", "ID_AUTH_CLIP", "ID_AT_LIMIT", "ID_SHAPER_CLAMP", "ID_TGT_CLAMP", "ID_BYTE1_MASK", "PAGE_IDENT", "PAGE_LAW", "PAGE_LOOP", "PAGE_MOTOR",
-             "PAGE_TBAR", "PAGE_SPEED", "CTR_RESTART_FRAMES"):
+             "PAGE_TBAR", "PAGE_TRIM", "PAGE_SPEED", "CTR_RESTART_FRAMES"):
     d(nm, getattr(C, nm))
-  n_pages = len(C.PAGE_SEQ)
+  n_pages = len(C.page_seq())
   assert n_pages & (n_pages - 1) == 0, "PAGE_SEQ length must be a power of two (index wraps with a mask, no division)"
   d("N_PAGES", n_pages)
   d("PAGE_MASK", n_pages - 1)
-  a(f"#define PAGE_SEQ_INIT {{{', '.join(str(p) for p in C.PAGE_SEQ)}}}")
+  a(f"#define PAGE_SEQ_INIT {{{', '.join(str(p) for p in C.page_seq())}}}")   # revision 3.2 P1: PAGE_SEQ_32
   a("")
   a("/* reason codes */")
   for nm in sorted(k for k in dir(C) if k.startswith("R_") and isinstance(getattr(C, k), int)):
@@ -316,7 +323,10 @@ def main():
              "WOP_NH", "E_INT_SAT", "FLAG_FF_CAP", "N_SPD",
              "ROW_LEN", "LAW_MIN_GAP", "RELEASE_BOUND_TICKS", "SPEED_SLEW_DN_Q15", "SPEED_SLEW_UP_Q15", "UDIV24_MAX",
              "RL_Q10_MAX", "RL_RELEASE_D_MAX", "MON_G_MIN", "MON_G_MAX", "MON_LIM", "BLEND_BOUND", "HAND_OVER_TICKS", "TC_CTR_BOUND", "TC_TRIPS_MAX", "TK_KEEP_OFF", "GATE_TOL16", "DR_N", "DR_ADD16", "TC_HOLD_T", "TC_FRAC_Q8", "TC_KW", "TC_V0", "TC_W", "AST_DB",
-             "STALL_W", "STALL_E_A", "STALL_STEP", "STALL_DECAY", "LATCH_AVG_SHIFT", "LATCH_AVG_N"):
+             "STALL_W", "STALL_E_A", "STALL_STEP", "STALL_DECAY", "STALL_LEAD", "LATCH_AVG_SHIFT", "LATCH_AVG_N",
+             "I_FAST", "I_FAST_E_A", "I_ZC",
+             "TRIM_V_LEARN", "TRIM_W", "TRIM_T", "TRIM_SLOT", "TRIM_K_TAU", "TRIM_SLEW", "TRIM_MAX", "TRIM_V0", "TRIM_K_RECIP",
+             "TRIM_Q15"):
     d(nm, getattr(C, nm))
   # revision 2.6.2: the w_op FIR's weights (rodata int8_t[WOP_NH + 1]; each fits s8, they sum to 2^WOP_FIR_SHIFT)
   assert len(C.WOP_FIR_W) == C.WOP_NH + 1 and all(0 < w < 128 for w in C.WOP_FIR_W)

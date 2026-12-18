@@ -80,7 +80,7 @@ CONTROLS = {
     # FloorShift also saturates to d_max instead of d_lim
     ("  x = ssat(x, in->dlim);\n  /* Native sign", "  x = ssat(x, CAL_S32(CAL_d_max));\n  (void)in;\n  /* Native sign"),
     # and, like the spec class, does not raise the RL flag
-    ("  if (s != s_req) set_flag(ID_RL_ACTIVE);\n  return s;", "  return s;"),
+    ("  if (s != s_req) set_flag(ID_RL_ACTIVE);\n  else ST->s_fall = 0;\n  return s;", "  if (s == s_req) ST->s_fall = 0;\n  return s;"),   # 3.0: s_fall kept
   ]),
   "neg_no_rate_limit": ("NoRateLimit", [
     ("NOINLINE int32_t stage_output(const struct tick_in *in, int32_t d, int32_t gain, int32_t taper_k, int32_t theta_a) {\n",
@@ -599,8 +599,8 @@ CONTROLS.update({
   "neg_slew_trip_no_latch": ("SlewTripNoLatch", [(TRIP, "    ST->reason = R_SLEW;\n    s = 0;\n")]),
   "neg_slew_trip_writes": ("SlewTripWrites", [(TRIP, "    latch_fault(R_SLEW);\n    ST->reason = R_SLEW;\n")]),
   "neg_rl_limiter_16": ("RlLimiter16", [(RLS, "  ST->rl_slot = imax(1, mul_shr14(16, ginv));\n")]),
-  "neg_rl_limiter_skipped": ("RlLimiterSkipped", [("  if (s != s_req) set_flag(ID_RL_ACTIVE);\n  return s;\n",
-                                                   "  if (s != s_req) set_flag(ID_RL_ACTIVE);\n  return s_req;\n")]),
+  "neg_rl_limiter_skipped": ("RlLimiterSkipped", [("  if (s != s_req) set_flag(ID_RL_ACTIVE);\n  else ST->s_fall = 0;\n  return s;\n",
+                                                   "  if (s != s_req) set_flag(ID_RL_ACTIVE);\n  else ST->s_fall = 0;\n  return s_req;\n")]),
   "neg_rl_cap_removed": ("RlCapRemoved", [(CAPS, "")]),
   # the range rows: the 2.6.3 bounds back (each a validator control in the spec: validate_rl_bounds_263, validate_kp_zero_ok)
   "neg_range_rl_d_263": (None, [("gen_consts.h", "  {1, 4u, 0x0034, 1, 9},", "  {1, 15u, 0x0034, 1, 9},")]),
@@ -646,7 +646,7 @@ CONTROLS.update({
 # revision 2.8: the tracking self-check (TRACK_FAULT), the assisting hand, the engage reference gate, the two wire bits
 CONTROLS.update({
   "neg_r28_selfcheck_removed": (None, [("  if (track_check(in, theta_a, s, gain, taper_k)) {", "  if (0 && track_check(in, theta_a, s, gain, taper_k)) {")]),
-  "neg_r28_wrongway_removed": (None, [("    c += (rl == 0 && dtw < -(dlim * 128)) ? TC_KW : 1;", "    c += 1;")]),
+  "neg_r28_wrongway_removed": (None, [("    c += (rl == 0 && dtw < -(dlim * 128) && dtw < in->ff * tw * 1024) ? TC_KW : 1;", "    c += 1;")]),
   "neg_r28_ceiling_excuse_always": (None, [("               (lim && (v_raw <= TC_V0 || theta_a * tw >= interp_floor(TC_TAB(TC_STALL_T), v_raw))))) {",
                                             "               ((lim || 1) && (v_raw <= TC_V0 || theta_a * tw >= interp_floor(TC_TAB(TC_STALL_T), v_raw))))) {")]),
   "neg_r28_stall_table_ignored": (None, [("theta_a * tw >= interp_floor(TC_TAB(TC_STALL_T), v_raw)", "(1 || theta_a * tw >= interp_floor(TC_TAB(TC_STALL_T), v_raw))")]),
@@ -707,6 +707,66 @@ CONTROLS.update({
   "neg_r29_fast_fall_assist_only": (None, [("  if (ST->gh < Q16 || ((ST->tcf & 1) && ", "  if ((ST->gh < Q16 && 0) || ((ST->tcf & 1) && ")]),
   "neg_r29_fast_fall_crosses_zero": (None, [("    if (sp_ > 0 && s_req < sp_) s = imin(s, imax(imax(sp_ - rr, s_req), 0));", "    if (sp_ > 0 && s_req < sp_) s = imin(s, imax(sp_ - rr, s_req));")]),
   "neg_r29_ref_rate_zeroed_on_latch": (None, [("    /* revision 2.9: the reference is not pinned to the wheel; the shaper keeps following the target */\n", "    ST->v_q8 = 0;\n")]),
+  # revision 3.0 (criteria_30 U1)
+  "neg_r30_stall_removed": (None, [("      sv = sv + sg * STALL_STEP;", "      sv = sv + sg * 0;")]),
+  "neg_r30_stall_past_dlim": (None, [("    sv = sg * imin(sv * sg, imax(0, dlim - sg * d));", "    sv = sg * imin(sv * sg, CAL_S32(CAL_d_max));")]),
+  "neg_r30_stall_ignores_freeze": (None, [("  if (sg == 0 || !free_ok || sv * sg < 0) {", "  if (sg == 0 || (!free_ok && 0) || sv * sg < 0) {")]),
+  "neg_r30_stall_moving_wheel": (None, [("    if (iabs(w_op, 0x7FFFFFFF) <= STALL_W && iabs(e, 0x7FFFFFFF) >= STALL_E_A && w_ref == ws && !stall_closing(sv, e, sg)) {", "    if (iabs(e, 0x7FFFFFFF) >= STALL_E_A && w_ref == ws && !stall_closing(sv, e, sg)) {")]),
+  "neg_r30_stall_any_wref": (None, [("    if (iabs(w_op, 0x7FFFFFFF) <= STALL_W && iabs(e, 0x7FFFFFFF) >= STALL_E_A && w_ref == ws && !stall_closing(sv, e, sg)) {", "    if (iabs(w_op, 0x7FFFFFFF) <= STALL_W && iabs(e, 0x7FFFFFFF) >= STALL_E_A && (ws || 1) && !stall_closing(sv, e, sg)) {")]),
+  "neg_r30_stall_no_lead": (None, [("w_ref == ws && !stall_closing(sv, e, sg)) {", "w_ref == ws && (stall_closing(sv, e, sg) || 1)) {")]),
+  "neg_r30_stall_keeps_sign": (None, [("  if (sg == 0 || !free_ok || sv * sg < 0) {", "  if (sg == 0 || !free_ok) {")]),
+  "neg_r30_integrator_runs": (None, [("                   sv != 0;          /* revision 3.0: and while the stall term is on (at the limit) */", "                   (sv != 0 && 0);   /* revision 3.0: and while the stall term is on (at the limit) */")]),
+  "neg_r30_s_fall_removed": (None, [("  if (sv != 0) ST->s_fall = 1;", "  if (sv != 0 && 0) ST->s_fall = 1;")]),
+  "neg_r30_s_fall_never_clears": (None, [("  else ST->s_fall = 0;", "  else ST->s_fall = ST->s_fall;")]),
+  "neg_r30_latch_single_sample": (None, [("      if (n >= LATCH_AVG_N) mean = rtz(", "      if (n >= LATCH_AVG_N) mean = (ls - (ST->latch_sum - (sas + m_abs))) + 0 * rtz(")]),
+  "neg_r30_at_limit_missing": (None, [("  if (sat_out || sv != 0) set_flag(ID_AT_LIMIT);", "  if ((sat_out || sv != 0) && 0) set_flag(ID_AT_LIMIT);")]),
+})
+
+# revision 3.1 (criteria_31.md U1): the feed-forward clamp to dlim, the wrong-push rule against the feed-forward,
+# the unwind hold. Each mirrors a spec control of tests/test_rev27.py (R31NoFfDlim, R31FfDlimOneSided, R31WrongPush30,
+# R31UnwindNever, R31UnwindAlways, R31UnwindWrongSign, R31UnwindAnyOutput)
+FFD = "  in->ff = (int16_t)ssat(stage_ff(v_raw), in->dlim);   /* |FF| <= A(v) <= d_max: fits */\n"
+UNW = "               (rl == 1 && dtw < 0 && ST->d_pre * tw > 0) ||   /* revision 3.1: the slew limiter unwinding the output toward r */\n"
+IFC = "    if ((int64_t)i * (int64_t)e < 0 && iabs(e, 0x7FFFFFFF) > I_FAST_E_A) {\n"
+IZC = ("  if ((int64_t)ST->r_q8 * (int64_t)r < 0 && (v > vf || v < -vf))\n"
+       "    ST->i_q16 = ssat(ST->i_q16, I_ZC * Q16);\n")
+WRP = "    c += (rl == 0 && dtw < -(dlim * 128) && dtw < in->ff * tw * 1024) ? TC_KW : 1;\n"
+CONTROLS.update({
+  "neg_r31_ff_dlim_removed": (None, [(FFD, "  in->ff = (int16_t)stage_ff(v_raw);\n")]),
+  "neg_r31_ff_dlim_one_sided": (None, [(FFD, "  in->ff = (int16_t)imin(stage_ff(v_raw), in->dlim);\n")]),
+  "neg_r31_wrong_push_30": (None, [(WRP, "    c += (rl == 0 && dtw < -(dlim * 128)) ? TC_KW : 1;\n")]),
+  "neg_r31_unwind_never": (None, [(UNW, "")]),
+  "neg_r31_unwind_always": (None, [(UNW, "               (rl == 1 || rl != 1) ||\n")]),
+  "neg_r31_unwind_wrong_sign": (None, [(UNW, UNW.replace("ST->d_pre * tw > 0", "ST->d_pre * tw < 0"))]),
+  "neg_r31_unwind_any_output": (None, [(UNW, UNW.replace("dtw < 0 && ", ""))]),
+  # the integrator rules (ERRATA Q6): the fast unwind in stage_loop, the zero-crossing clamp in stage_shaper
+  "neg_r31_i_fast_removed": (None, [("      step = step * I_FAST;\n", "      step = step * 1;\n")]),
+  "neg_r31_i_fast_no_zero_stop": (None, [("      if ((int64_t)i * (int64_t)(i + step) < 0) step = -i;\n", "")]),
+  "neg_r31_i_fast_wrong_sign": (None, [(IFC, IFC.replace("(int64_t)i * (int64_t)e < 0", "(int64_t)i * (int64_t)e > 0"))]),
+  "neg_r31_i_zc_removed": (None, [(IZC, IZC.replace("ssat(ST->i_q16, I_ZC * Q16)", "ST->i_q16"))]),
+  "neg_r31_i_zc_ungated": (None, [(IZC, IZC.replace(" && (v > vf || v < -vf))", " && (vf || 1))"))]),
+  "neg_r31_i_zc_on_zero": (None, [(IZC, IZC.replace("(int64_t)r < 0 &&", "(int64_t)r <= 0 &&"))]),
+})
+# revision 3.2 (the fast frame on ADDR_FB_FAST, 0x219): the checksum left on the old ID (spec control R32OldId in
+# tests/test_rev27.py), killed by the golden named in test_neg_direct.MUT32
+CONTROLS.update({
+  "neg_r32_old_id": ("R32OldId", [("  b[7] = (uint8_t)tx_checksum(ADDR_FB_FAST, b);\n", "  b[7] = (uint8_t)tx_checksum(0x6B2, b);\n")]),
+})
+# revision 3.2 P1 (the THETA trim, ERRATA N6): spec controls P1WrongApplySpeed, P1NoClamp, P1MonitorTrimmed,
+# P1NoUnlatchReset in tests/test_rev27.py, each killed by the golden named in test_neg_direct.MUT32
+TRIM_LEARN = ("  if (quiet) trim = ssat(trim + ssat(rtz((ssat(in->sas - theta16, TRIM_MAX >> 16) * Q16 - trim) * TRIM_K_TAU, 16), "
+              "TRIM_SLEW), TRIM_MAX);\n")
+CONTROLS.update({
+  "neg_r32_trim_apply_20": ("P1WrongApplySpeed", [("sat((v - TRIM_V0) * TRIM_K_RECIP", "sat((v - (TRIM_V0 >> 1)) * TRIM_K_RECIP")]),
+  "neg_r32_trim_no_clamp": ("P1NoClamp", [("  int32_t trim = ssat(ST->trim_q16, TRIM_MAX);\n", "  int32_t trim = ST->trim_q16;\n"),
+                                          (TRIM_LEARN, TRIM_LEARN.replace("trim = ssat(trim + ", "trim = trim + ")
+                                           .replace("TRIM_SLEW), TRIM_MAX);", "TRIM_SLEW);"))]),
+  "neg_r32_trim_monitor": ("P1MonitorTrimmed", [
+    ("  } else if (iabs(theta16 - sas, 0x7FFFFFFF) > mm_tol(in)) {\n",
+     "  } else if (iabs(theta16 + rtz(ST->trim_app, 8) - sas, 0x7FFFFFFF) > mm_tol(in)) {\n"),
+    ("    dc = iabs(theta16 - sas, 0x7FFFFFFF) > CAL_S32(CAL_latch_tol16)",
+     "    dc = iabs(theta16 + rtz(ST->trim_app, 8) - sas, 0x7FFFFFFF) > CAL_S32(CAL_latch_tol16)")]),
+  "neg_r32_trim_no_reset": ("P1NoUnlatchReset", [("  ST->trim_q16 = 0;\n", "")]),
 })
 
 
@@ -731,6 +791,12 @@ def main():
       names = names[names.index("neg_r28_selfcheck_removed"):]
     if "--rev29" in sys.argv:
       names = names[names.index("neg_r29_stall_table_28"):]
+    if "--rev30" in sys.argv:
+      names = names[names.index("neg_r30_stall_removed"):]
+    if "--rev31" in sys.argv:
+      names = names[names.index("neg_r31_ff_dlim_removed"):names.index("neg_r32_old_id")]
+    if "--rev32" in sys.argv:
+      names = names[names.index("neg_r32_old_id"):]
     print(" ".join(names))
     return
   name, src = sys.argv[1], sys.argv[2]

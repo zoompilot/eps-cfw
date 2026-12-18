@@ -1068,8 +1068,7 @@ class AngleRef:
     cal_ok = self.cal_live()
     if not self.st("ref_latched") and not cal_ok:
       self.set("latch_ctr", 0)            # revision 2.5: no latch attempt without a valid calibration
-      self.set("theta16", 0)
-      return None
+      return self.theta_none()
     if not self.st("ref_latched"):
       # revision 2 (11b): latch ticks count only while the wheel is still, |0x406A| <= latch_w_max
       still = iabs(self.rd(C.MOTOR_W, "s16")) <= self.cal.s32("latch_w_max")
@@ -1094,16 +1093,14 @@ class AngleRef:
         self.set("mm_ctr", 0)
         self.set("dr_ctr", 0)
       else:
-        self.set("theta16", 0)
-        return None
+        return self.theta_none()
     if not -REF_M16_BOUND <= self.st("ref_m16") <= REF_M16_BOUND:
       # Revision 2.5.1 D2: a reference outside what a latch can store (|m_rel - m_abs| <= 2^16) is dropped before it
       # enters arithmetic, on every call (stock mode included; the state check covers only calls that may steer). As
       # the mismatch monitor's unlatch, without a fault: the reference re-latches from the absolute angle.
       self.set("ref_latched", 0)
       self.set("latch_ctr", 0)
-      self.set("theta16", 0)
-      return None
+      return self.theta_none()
     theta16 = -sub(m_rel, self.st("ref_m16"))
     self.set("theta16", ssat(theta16, C.S16_SYM))
     if not cal_ok:
@@ -1125,11 +1122,50 @@ class AngleRef:
     if cal_ok and (n >= self.cal.s32("mm_ticks") or dc >= C.DR_N):
       self.set("ref_latched", 0)
       self.set("latch_ctr", 0)
-      self.set("theta16", 0)
       if self.st("mode_class") == 1:
         self.latch_fault(C.R_ANGLE_MISMATCH)
-      return None
-    return mul(theta16, C.A_PER_M16)
+      return self.theta_none()
+    theta_a = mul(theta16, C.A_PER_M16)
+    if C.trim_on():
+      # Revision 3.2 P1: the law's theta is theta_law = theta + k(v) x trim. Everything above (the latch, the mismatch
+      # and drift monitors) and the engage gate (state theta16) keep raw theta; everything that takes this return value
+      # (reset_loop's pin, stage_loop, the feed-forward's hold, the stall term, ASSIST, the taper, TRACK_FAULT) the law's.
+      theta_a = add(theta_a, self.stage_trim(theta16, sas, sas_ok))
+    return theta_a
+
+  def theta_none(self):
+    """No reference this tick (not latched, or unlatched on this call): THETA 0. Revision 3.2 P1: the trim resets with it
+    (trim_q16, trim_app, trim_learn 0), so a new latch always starts the trim from 0. Returns None."""
+    self.set("theta16", 0)
+    if C.trim_on():
+      self.set("trim_q16", 0)
+      self.set("trim_app", 0)
+      self.set("trim_learn", 0)
+    return None
+
+  def stage_trim(self, theta16, sas, sas_ok):
+    """Revision 3.2 P1 (ERRATA N6): the speed-gated THETA trim. Reference latched, monitors passed (stage_feedback).
+    Quiet tick: v_raw >= TRIM_V_LEARN (55 km/h), SAS valid, |MOTOR_W| <= TRIM_W (2 deg/s), |DRIVER_T| <= TRIM_T
+    (3 counts), |slot_consumed| <= TRIM_SLOT. On a quiet tick the trim (Q16 sixteenths) moves toward SAS - theta,
+    clamped to +-1 deg: step = ssat(rtz((target - trim) x TRIM_K_TAU, 16), TRIM_SLEW) (tau 10.08 s, at most 0.0501
+    deg/s), trim = ssat(trim + step, TRIM_MAX). The stored word is saturated to +-TRIM_MAX on every read (a corrupted word
+    is at most what learning could store). Applied: k = sat((v_raw - TRIM_V0) x TRIM_K_RECIP, 0, 2^15) (0 at and below
+    40 km/h, 1.0 from 55 km/h), trim_app = rtz(k x rtz(trim, 8), 15) in 1/4096 deg (|.| <= 4096); returns
+    rtz(trim_app x A_PER_M16, 8), A. Widths: |target - trim| <= 2^21, x 26 < 2^26; k x 4096 <= 2^27."""
+    v_raw = sat(self.rd(C.SPEED, "s16"), 0, C.SPEED_MAX_RAW)
+    trim = ssat(self.st("trim_q16"), C.TRIM_MAX)
+    quiet = (v_raw >= C.TRIM_V_LEARN and sas_ok and iabs(self.rd(C.MOTOR_W, "s16")) <= C.TRIM_W
+             and iabs(self.rd(C.DRIVER_T, "s16")) <= C.TRIM_T and iabs(self.st("slot_consumed")) <= C.TRIM_SLOT)
+    if quiet:
+      tgt = mul(ssat(sub(sas, theta16), C.TRIM_MAX >> 16), C.Q16)
+      step = ssat(rtz(mul(sub(tgt, trim), C.TRIM_K_TAU), 16), C.TRIM_SLEW)
+      trim = ssat(add(trim, step), C.TRIM_MAX)
+    self.set("trim_q16", trim)
+    self.set("trim_learn", 1 if quiet else 0)
+    k = sat(mul(sub(v_raw, C.TRIM_V0), C.TRIM_K_RECIP), 0, C.TRIM_Q15)
+    app = rtz(mul(k, rtz(trim, 8)), 15)
+    self.set("trim_app", app)
+    return rtz(mul(app, C.A_PER_M16), 8)
 
   def mm_tol(self):
     """Mismatch tolerance, 1/16 deg (revision 2, 11a): mm_tol16 + rtz(mm_kw_q16 x |0x406A|, 16)
@@ -1475,6 +1511,16 @@ class AngleRef:
       v = 0
     if at_clamp or r == lim8 or r == -lim8:
       self.set_flag(C.ID_SHAPER_CLAMP)
+    if C.REV30 and C.REV31:
+      # Revision 3.1 (ERRATA Q6): the reference crossed zero on this update (the old and the new r_q8 strictly on
+      # opposite sides; 0 on either side is no crossing) while moving faster than v_freeze (a manoeuvre: the integrator
+      # is frozen and would carry the last curve's correction into the mirrored one with the wrong sign; a wiggle
+      # about centre on a straight is slower, and there the integrator holds the road's bias and keeps it): the
+      # integrator keeps at most I_ZC output units. Here, not in stage_loop: the old r is in hand and no state is
+      # needed.
+      r_old = self.st("r_q8")
+      if ((r_old > 0 and r < 0) or (r_old < 0 and r > 0)) and iabs(v) > self.cal.s32("v_freeze_q8"):
+        self.set("i_q16", ssat(self.st("i_q16"), C.I_ZC * C.Q16))
     self.set("r_q8", r)
     self.set("v_q8", v)
 
@@ -1532,7 +1578,7 @@ class AngleRef:
     w_ref = ssat(add(mul_shr(self.interp("kpo_q16", v_raw), e, 16), w_ff), cal.s32("w_ref_max"))
     ew = ssat(sub(w_ref, w_op), cal.s32("ew_sat"))
     d = add(mul_shr(self.interp("kpi_q16", v_raw), ew, 16), i_term)
-    d = add(d, self.stage_ff(v_raw))
+    d = add(d, self.ff_dlim(self.stage_ff(v_raw)))
     ast = 0
     if C.REV27_LAW:
       # Revision 2.8: an assisting hand gets no output against it (the demand floored at 0 in the direction of travel)
@@ -1572,7 +1618,15 @@ class AngleRef:
     i = self.st("i_q16")
     if not frozen:
       # Revision 2.6: the integrator sees the error saturated to +-E_INT_SAT (1 deg)
-      i = add(i, ssat(mul_shr(self.interp("ki_q16", v_raw), ssat(e, C.E_INT_SAT), 0), cal.s32("i_step_max_q16")))
+      step = ssat(mul_shr(self.interp("ki_q16", v_raw), ssat(e, C.E_INT_SAT), 0), cal.s32("i_step_max_q16"))
+      if C.REV30 and C.REV31 and ((i > 0 and e < 0) or (i < 0 and e > 0)) and iabs(e) > C.I_FAST_E_A:
+        # Revision 3.1 (ERRATA Q6): the integrator opposes an error above I_FAST_E_A (it holds a correction learned on
+        # the other side of a reversal): it unwinds I_FAST times as fast and stops at zero. Sign tests, not i x e
+        # (that product leaves s32).
+        step = mul(step, C.I_FAST)
+        if (i > 0 and add(i, step) < 0) or (i < 0 and add(i, step) > 0):
+          step = -i
+      i = add(i, step)
     # i_max is a speed table (revision 2); revision 2.6 also bounds it by this tick's dlim = min(d_max, stock limit,
     # A(v)) (no gain, authority, law or taper term is in dlim), so |I| <= min(i_max(v), dlim) on every steering tick,
     # frozen or not.
@@ -1602,7 +1656,14 @@ class AngleRef:
       s = 0
     else:
       wmax = self.cal.s32("w_ref_max")
-      if iabs(w_op) <= C.STALL_W and iabs(e) >= C.STALL_E_A and w_ref == mul(sg, wmax):
+      # revision 3.0 predictive release: the reference closing on the wheel (rate c, A/256 a tick) reaches it in
+      # |e| x 256 / c ticks; S at the release step (rl_release_d a tick) needs |S| / rl_release_d. Once the first is
+      # within STALL_LEAD times the second, the tick is not a stall and S decays, so it is gone when the reference
+      # arrives (a slow return, tester Y's, keeps it).
+      c = mul(-sg, self.st("v_q8"))
+      rel = max(1, min(self.cal.s32("rl_release_d"), C.RL_RELEASE_D_MAX))
+      closing = c > 0 and mul(mul(iabs(s), c), C.STALL_LEAD) >= mul(mul(iabs(e), C.Q8), rel)
+      if iabs(w_op) <= C.STALL_W and iabs(e) >= C.STALL_E_A and w_ref == mul(sg, wmax) and not closing:
         s = add(s, mul(sg, C.STALL_STEP))
       else:
         a = max(0, sub(mul(s, sg), C.STALL_DECAY))
@@ -1649,10 +1710,14 @@ class AngleRef:
     stock ceiling at this speed, A(v)), the slew limiter (sat_last, this tick), the gain (authority, post-latch ramp,
     H), the hand, the lock taper. Leaky counter tc_ctr: -1 inside the band |r - theta| <= tc_band_a(v); outside it held
     when explained, else +1, or +tc_kw when the delivered output pushes away from r by more than dlim / 8 with the
-    limiter idle. True (trip) at tc_n. Explained: gain < Q16; the hand above tc_t holding the wheel away from r; ASSIST;
+    limiter idle (revision 3.1, ERRATA Q2: and by more than this tick's feed-forward pushes away from r; an outward
+    output no larger than the hold the law itself asks for at r counts 1). True (trip) at tc_n. Explained: gain < Q16;
+    the hand above tc_t holding the wheel away from r; ASSIST;
     taper < Q16; the wheel approaching r faster than tc_w; AT_LIMIT (delivered toward r >= tc_frac_q8 / 256 x dlim, or
     the limiter active) with a plausible stall (speed <= tc_v0, or the push outward with |theta| >= tc_stall_a(v): an
     inward push at the limit, or an outward one with the wheel nearer centre than any stall the plant shows, is not).
+    Revision 3.1 (ERRATA Q3, owner 2026-12-14 "Full hold"): also explained while the slew limiter is bringing the
+    output round: limiter active, the delivered output still pushing away from r, this tick's demand d_pre toward r.
     Sets tcf bit 1 (AT_LIMIT, telemetry). tc_n = 0: off (nothing counted, AT_LIMIT 0)."""
     cal = self.cal
     n = cal.s32("tc_n")
@@ -1699,9 +1764,20 @@ class AngleRef:
       # further; the feedback part is toward r): the driver is steering, hold. A push away beyond the feed-forward
       # is not explained and counts (2.8 round 3; owner rule "an assisting hand never faults", replay "helping hand
       # 80-83")
-      led = hand and dtw < 0 and dtw >= mul(self._ffo * tw, 1024)
-      if not (gain < C.Q16 or (self.st("tcf") & 1) or taper_k < C.Q16 or appr or stall or led):
+      ffw = mul(self._ffo * tw, 1024)        # this tick's feed-forward toward r, units x 1024 (< 0: it pushes away)
+      led = hand and dtw < 0 and dtw >= ffw
+      # Revision 3.1 (Q3; a 30 km/h S-curve after a stall at the limit): the output still pushes away from r, the
+      # demand is already toward r and the slew limiter is bringing the slot round at its full rate. The EPS is doing
+      # all it may and the wheel cannot follow before the output has crossed zero: hold. Bounded: the limiter takes
+      # the slot from the limit through zero in a fixed time, after which dtw >= 0 and the tick is judged as before.
+      unw = C.REV30 and C.REV31 and rl == 1 and dtw < 0 and mul(self.st("d_pre"), tw) > 0
+      if not (gain < C.Q16 or (self.st("tcf") & 1) or taper_k < C.Q16 or appr or stall or led or unw):
         wrong = rl == 0 and dtw < -(dlim * 128)
+        if C.REV30 and C.REV31:
+          # Revision 3.1 (Q2): and beyond the feed-forward's own push away from r. With the wheel past r on the
+          # feed-forward's side, an outward output up to the feed-forward is the hold the law asks for at r, not a
+          # wrong-way push. A feed-forward toward r (ffw >= 0) changes nothing: dtw < 0 <= ffw.
+          wrong = wrong and dtw < ffw
         c = add(c, C.TC_KW if wrong else 1)
     self.set("tc_ctr", c)
     return c >= n
@@ -1735,7 +1811,10 @@ class AngleRef:
     flag set or clear: |FF| <= A(v) <= d_max, and with FLAG_FF_CAP set |FF| <= min(F(v) + kv_sat, A(v)). The clamp is
     the identity whenever |capped FF + kv| <= A(v); it binds only where F(v) + |kv| (or, flag clear, |KS r + KF|
     + |kv|) exceeds A(v), which the knot rule ffcap_le_auth rules out at the knots but not between them (the 219 units
-    above). ffcap_le_auth stays: it keeps the clamp idle at the knots, the clamp covers the segments."""
+    above). ffcap_le_auth stays: it keeps the clamp idle at the knots, the clamp covers the segments.
+    Revision 3.1 (ERRATA Q1): stage_loop then saturates the result to +-dlim of this tick (ff_dlim), so what joins D
+    is |FF| <= min(A(v), dlim) <= min(d_max, STOCK_TABLE_MAX): no part of the feed-forward is beyond D's saturation.
+    This method itself is unchanged."""
     cal = self.cal
     r_a = rtz(self.st("r_q8"), 8)
     ff_s = mul_shr(self.interp("ks_q16", v_raw), r_a, 16)
@@ -1752,6 +1831,18 @@ class AngleRef:
   def ff_clamp(self, ff, v_raw):
     """Revision 2.6.3: the total feed-forward saturated to +-A(v) (auth_cap, 1 <= A <= d_max)."""
     return ssat(ff, self.auth_cap(v_raw))
+
+  def ff_dlim(self, ff):
+    """Revision 3.1 (ERRATA Q1): stage_ff's result saturated to +-dlim, this tick's saturation of D (steer: min(d_max,
+    stock limit), >= 1), so the feed-forward that joins D is |FF| <= min(A(v), dlim). A(v) stopped binding in 2.8
+    (auth_d = d_max on every block, cross rule auth_at_limit); since then the feed-forward could lie beyond the limit
+    D is cut to, where the feedback cannot act on it (first V5 drive: KS x r at 2 to 3 times the stock limit through
+    a reversal). Applied in stage_loop, where the cave has dlim (cave.c: in->ff = ssat(stage_ff(v_raw), in->dlim)).
+    Rewrites _ffo, the copy track_check reads. With REV31 off the identity."""
+    if C.REV30 and C.REV31:
+      ff = ssat(ff, self._dlim)
+      self._ffo = ff
+    return ff
 
   def kv_term(self, v_raw):
     """Revision 2.6.1: ssat(rtz(kv(v) x v_q8, 16), kv_sat), output units. |kv(v)| <= 3 x KV_MAX_Q16 even on a block
@@ -1987,7 +2078,7 @@ class AngleRef:
           cf, cs = self.next_ctr("ctr_fast"), self.next_ctr("ctr_slow")
         ix = self.st("page_ix") % len(C.PAGE_SEQ)
         self.set("page_ix", (ix + 1) % len(C.PAGE_SEQ))
-        page = C.PAGE_SEQ[ix]
+        page = C.page_seq()[ix]           # revision 3.2 P1: PAGE_SEQ_32 (TRIM in the second LOOP slot)
       self.set("tx_fast", self.frame_fast(cf))
       self.set("tx_slow", self.frame_slow(cs, page))
       pend = 3
@@ -2011,13 +2102,16 @@ class AngleRef:
 
   def frame_fast(self, ctr):
     theta = self.st("theta16")
+    if C.trim_on():
+      # revision 3.2 P1: THETA on the wire is theta_law, 1/16 deg (owner 2026-12-17: the wire carries what the law tracks)
+      theta = ssat(add(theta, rtz(self.st("trim_app"), 8)), C.S16_SYM)
     ref = ssat(rtz(self.st("r_q8"), 12), C.S16_SYM)
     rate = sat(rtz(-self.rd(C.MOTOR_W, "s16"), 2), -2047, 2047)
     reason = self.st("reason")
     flags = ((C.FB_RUNNING if reason == C.R_STEERING else 0) | (C.FB_REF_LATCHED if self.st("ref_latched") else 0)
              | (C.FB_ARMED if self.armed_bit() else 0) | (C.FB_FAULT if self.st("fault") else 0))
     b = struct.pack(">hh", theta, ref) + bytes([(rate >> 4) & 0xFF, ((rate & 0xF) << 4) | flags, (reason << 4) | ctr])
-    return b + bytes([tx_checksum(C.ADDR_FB_FAST, b)])
+    return b + bytes([tx_checksum(C.fb_fast_addr(), b)])   # revision 3.2: 0x219 (3.1: 0x6B2); the checksum covers the ID
 
   def wire_hands(self):
     """Interface contract 5.1, page MOTOR byte 6 bits 4:1: HANDS (0 none; 1 light: the debounced press, above
@@ -2060,6 +2154,9 @@ class AngleRef:
       if C.REV27_LAW:
         b6 |= self.wire_hands() << 1
       p = struct.pack(">h", self.rd(C.MOTOR_CMD, "s16")) + bytes([b6])
+    elif page == C.PAGE_TRIM and C.trim_on():
+      # revision 3.2 P1: page TRIM (id 4, TBAR's up to layout 4): TRIM s16 in 1/4096 deg, byte 6 bit 0 LEARN
+      p = struct.pack(">h", ssat(rtz(self.st("trim_q16"), 8), C.TRIM_MAX >> 8)) + bytes([self.st("trim_learn") & 1])
     elif page == C.PAGE_SPEED:
       bad = 1 if self.rd(C.SPEED_BAD, "u8") != 0 else 0
       tgt = sat(self.rd(C.SPEED_TARGET, "s16"), 0, C.SPEED_MAX_RAW)
@@ -2104,7 +2201,7 @@ def decode_fast(b):
   rate = s12((b[4] << 4) | (b[5] >> 4))
   return {"theta16": theta, "ref_01deg": ref, "rate_4w": rate, "running": b[5] >> 3 & 1, "ref_latched": b[5] >> 2 & 1,
           "armed": b[5] >> 1 & 1, "fault": b[5] & 1, "reason": b[6] >> 4, "ctr": b[6] & 0xF,
-          "chk_ok": tx_checksum(C.ADDR_FB_FAST, b[:7]) == b[7]}
+          "chk_ok": tx_checksum(C.fb_fast_addr(), b[:7]) == b[7]}
 
 
 def decode_slow(b):
@@ -2126,6 +2223,8 @@ def decode_slow(b):
   elif page == C.PAGE_MOTOR:
     d.update(motor_cmd=struct.unpack(">h", b[4:6])[0], shaper_clamp=b[6] & 1, hands=(b[6] >> 1) & 3,
              drv_oppose=(b[6] >> 3) & 1, assist=(b[6] >> 6) & 1)   # 2.8 round 3: bit 4 (DRV_SIGN) dropped
+  elif page == C.PAGE_TRIM and C.trim_on():
+    d.update(trim=struct.unpack(">h", b[4:6])[0], learn=b[6] & 1)     # revision 3.2 P1: 1/4096 deg
   elif page == C.PAGE_TBAR:
     d.update(tbar=struct.unpack(">h", b[4:6])[0], seed_count=b[6])
   elif page == C.PAGE_SPEED:

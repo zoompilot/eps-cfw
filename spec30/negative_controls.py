@@ -1601,6 +1601,30 @@ DIRECT_TESTS_29 = {
   "neg_auth_rounds_up": ("test_auth_rounds_up_killed_on_varied_auth_d", "test_auth_rounds_up_unreachable_on_r9b"),
 }
 
+# ---- revision 3.0 (criteria_30 U1): the 2.9 entries carried over, code unchanged; the 3.0 mutants (firmware/neg/apply.py
+# --rev30) must each be killed by the suite, none is listed
+EQUIVALENT_30 = dict(EQUIVALENT_29)
+DEVIATIONS_30 = dict(DEVIATIONS_29)
+NOT_APPLICABLE_30 = dict(NOT_APPLICABLE_29)
+DIRECT_TESTS_30 = dict(DIRECT_TESTS_29)
+EQUIVALENT_30["neg_r30_stall_keeps_sign"] = (
+  "stall_term without the reset of S on a sign change of e. Reached only if e changes sign and lands at |e| >= "
+  "STALL_E_A (800 A, 5 deg) in one tick with the stall gate holding: the reference moves <= RATE_CAP_Q8 / 256 = 160 A a "
+  "tick and a still wheel (|w_op| <= STALL_W) about 16 A, so a sign change first passes |e| < STALL_E_A, where the "
+  "decay branch zeroes an S of the other sign in both caves; engage and latch pin e to 0. Only a one-tick SAS step of "
+  "about 4 deg tells them apart. Owner-accepted as equivalent 2026-12-14 (3.0). Killed directly "
+  "(test_neg_direct.test_stall_keeps_sign_killed_on_a_sign_jump).")
+DIRECT_TESTS_30["neg_r30_stall_keeps_sign"] = ("test_stall_keeps_sign_killed_on_a_sign_jump",)
+
+# ---- revision 3.1 (criteria_31.md U1): the 3.0 entries carried over, code unchanged; the 3.1 mutants
+# (firmware/neg/apply.py --rev31: neg_r31_ff_dlim_removed, _ff_dlim_one_sided, _wrong_push_30, _unwind_never,
+# _unwind_always, _unwind_wrong_sign, _unwind_any_output) must each be killed by the suite, none is listed. Their spec
+# mirrors are in tests/test_rev27.py (R31*), their direct kills in tests/test_neg_direct.py (test_r31_*).
+EQUIVALENT_31 = dict(EQUIVALENT_30)
+DEVIATIONS_31 = dict(DEVIATIONS_30)
+NOT_APPLICABLE_31 = dict(NOT_APPLICABLE_30)
+DIRECT_TESTS_31 = dict(DIRECT_TESTS_30)
+
 
 def main():
   bad = 0

@@ -19,7 +19,13 @@
 /* ---- memory access ------------------------------------------------------------------------------------------------
  * Stock RAM and the state block are accessed through volatile pointers to fixed addresses (no .data/.bss exists).
  * The calibration is read from flash at CAL_ADDR on every use (spec: "from flash on every use, never copied"). */
-#define ST            ((volatile struct cave_state *)STATE_BASE)
+/* Revision 3.2 (code space for P1): the state block's base lives in r13 for the whole cave, a GCC global register
+ * variable declared at the end of this header (every cave file includes it, so no cave function allocates, saves or
+ * writes r13). The main entry stub (tramp.S) saves stock's r13, sets it to STATE_BASE and restores it on exit; the seed
+ * entry neither sets nor reads it (seed.c never uses ST; the builder's walk of the seed entry would find any such access
+ * unresolved). Stock functions the cave calls (can_transmit) preserve r8-r14 (SH ABI), as the cave already relied on.
+ * Saves the 115 state-base loads (about 450 bytes) of 3.1's build. */
+#define ST            st_base
 #define RAM_U8(a)     (*(volatile uint8_t *)(a))
 #define RAM_U16(a)    (*(volatile uint16_t *)(a))
 #define RAM_S16(a)    (*(volatile int16_t *)(a))
@@ -77,7 +83,7 @@ struct tick_in {
   int32_t dt;                                  /* revision 2.4: stage_ticks' dt, TCNT_1 counts since the previous call */
   uint8_t stock_binds;                         /* d_limit()[1], cleared when the authority table binds (rev 2.3) */
   uint8_t auth_binds;                          /* revision 2.3 P1: A(v) < min(d_max, stock limit) */
-  int16_t ff;                                  /* revision 2.8: stage_ff's result this tick (spec self._ffo) */
+  int16_t ff;                                  /* revision 2.8: stage_ff's result this tick (spec self._ffo); 3.1: after the dlim clamp */
 };
 /* layout pinned for the emulator harness (emu/cavemu.py TICK_IN), which also checks it against snapshot() */
 _Static_assert(offsetof(struct tick_in, p_req) == 4 && offsetof(struct tick_in, lk_state) == 10 &&
@@ -168,6 +174,7 @@ void accept(int32_t tgt);
 int32_t jump_allow(int32_t v_raw);
 int32_t stage_feedback(const struct tick_in *in, int32_t *theta_a);
 int32_t mm_tol(const struct tick_in *in);
+int32_t theta_none(void);
 int32_t g_ok(const struct tick_in *in);
 int32_t stage_gate(const struct tick_in *in, int32_t inhibit);
 void reset_loop(int32_t theta_ok, int32_t theta_a, int32_t m);
@@ -196,5 +203,7 @@ int32_t next_ctr(int32_t which);
 int32_t armed_bit(void);
 void frame_fast(const struct tick_in *in, int32_t ctr);
 void frame_slow(const struct tick_in *in, int32_t ctr, int32_t page);
+
+register volatile struct cave_state *st_base __asm__("r13");   /* revision 3.2: STATE_BASE, set by tramp.S */
 
 #endif

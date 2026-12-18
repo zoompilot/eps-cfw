@@ -210,6 +210,7 @@ class CaveEmu:
         self.wr(sp + 4 * i, "s32", s32(v))
     for r in range(8, 15):
       s.r[r] = u32(0xA5A50000 | (r << 8) | r)
+    s.r[13] = C.STATE_BASE      # revision 3.2: r13 is the state block's base inside the cave (cave.h st_base, set by tramp.S)
     s.r[15] = sp
     s.pr = RET
     s.pc = self.syms["_" + name]
@@ -223,7 +224,8 @@ class CaveEmu:
     self.steps, self.cycles = s.steps - st0, s.cycles - cy0
     if pc != RET:
       raise RuntimeError(f"{name}: returned to {pc:#x}")
-    if not (all(s.r[r] == u32(0xA5A50000 | (r << 8) | r) for r in range(8, 15)) and s.r[15] == sp and s.gbr == 0xFFF85008):
+    if not (all(s.r[r] == (C.STATE_BASE if r == 13 else u32(0xA5A50000 | (r << 8) | r)) for r in range(8, 15))
+            and s.r[15] == sp and s.gbr == 0xFFF85008):
       raise RuntimeError(f"{name}: callee-saved registers not preserved")
     return s32(s.r[0])
 

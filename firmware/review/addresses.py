@@ -154,10 +154,13 @@ def main():
     funcs[fn] = [(a, mn, ops) for a, mn, ops in funcs[fn] if a not in pool]
   for fn, ins in funcs.items():
     targets = {int(m.group(1), 16) for _, mn, ops in ins for m in [re.match(r"([0-9a-f]+)", ops)] if mn.startswith("b") and m}
-    reg = {}
+    # revision 3.2: r13 holds STATE_BASE in every main function (cave.h st_base; tramp.S sets it, nothing else writes
+    # it); not in the seed functions or the entry stubs (stock's r13 there)
+    fixed = {"r13": C.STATE_BASE} if entry_of(fn) == "main" and fn not in ("cave_entry", "seed_entry") else {}
+    reg = dict(fixed)
     for a, mn, ops in ins:
       if a in targets:
-        reg = {}
+        reg = dict(fixed)
       if "gbr" in ops.lower() or "gbr" in mn.lower():
         gbr.append((fn, a, mn, ops))
       lit = re.search(r"!\s*(0x)?([0-9a-f]+)", ops)
@@ -209,6 +212,8 @@ def main():
         reg.pop(dst.group(1), None)
       if mn in ("jsr", "jmp", "rts", "rts/n", "rtv/n", "bsr", "jsr/n"):
         reg = {k: v for k, v in reg.items() if k in ("r8", "r9", "r10", "r11", "r12", "r13", "r14")}
+        if mn in ("rts", "rts/n", "rtv/n"):
+          reg = dict(fixed)
   for addr in sorted(allx):
     cl = classify(addr)
     if addr < 0x30000 or (0x50000 <= addr < 0xFFF80000 and addr < 0x80000000):

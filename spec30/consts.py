@@ -225,7 +225,7 @@ SWID_PATCH_ADDR = 0x37ED7
 SWID_STOCK_BYTE = 0x2D
 SWID_PATCH_BYTE = 0x2B
 SWID_F188 = b"KSD5+3210X+C+00"
-BUILD_ID = 0x12             # 0x12 rev 3.0 (V5: stall term filling the gap to dlim, reference hold at the limit, AT_LIMIT in byte 1 bit 3, latch on the SAS mean; layout 5). 0x11 rev 2.9 (tester drives: stall table from real cars; hand-over: assist judged on the target too, release on an assisting hand, fast fall while H cuts or the output opposes an assisting hand, reference not pinned while latched). 0x10 rev 2.8 TRIAL round 4 (review: TRACK_FAULT trip counter, scaled hand drain, drift check, cross rules ton_lt_hlo / auth_at_limit / spd_axis_fixed). 0x0F rev 2.8 TRIAL round 3 (group-a space cuts: options at identity, HANDS latched-only, TBAR page dropped, SEEDS in LAW byte 5; cal v11). 0x0E rev 2.8 TRIAL (tracking self-check TRACK_FAULT 15, assisting hand, MOTOR byte 6 bits 5-6; cal v10). 0x0D rev 2.7 TRIAL (opposing-hand gain H, bounded hand-over latch, hands-on level, engage blend, stock-rate slew; layout 4, cal v9). Code build: 0x01 rev 1, 0x02 rev 2, 0x03 rev 2.1, 0x04 rev 2.2, 0x05 rev 2.3, 0x06 rev 2.4,
+BUILD_ID = 0x14             # 0x14 rev 3.2 (V5.2: the fast feedback frame goes out on ADDR_FB_FAST_32 (0x219), below every frame a radar-race hold or its backlog keeps back, instead of 0x6B2; one stock ID-table halfword changed, no law, layout, state or calibration change). 0x13 rev 3.1 (V5.1: the integrator unwinds fast against an opposing error and is cut to I_ZC when the reference crosses zero; the whole feed-forward clamped to min(A(v), dlim of the tick); the self-check's wrong-push rule judged against the feed-forward, and its hold while the slew limiter unwinds the output toward r; layout 5, state and block layout as 3.0). 0x12 rev 3.0 (V5: stall term filling the gap to dlim, reference hold at the limit, AT_LIMIT in byte 1 bit 3, latch on the SAS mean; layout 5). 0x11 rev 2.9 (tester drives: stall table from real cars; hand-over: assist judged on the target too, release on an assisting hand, fast fall while H cuts or the output opposes an assisting hand, reference not pinned while latched). 0x10 rev 2.8 TRIAL round 4 (review: TRACK_FAULT trip counter, scaled hand drain, drift check, cross rules ton_lt_hlo / auth_at_limit / spd_axis_fixed). 0x0F rev 2.8 TRIAL round 3 (group-a space cuts: options at identity, HANDS latched-only, TBAR page dropped, SEEDS in LAW byte 5; cal v11). 0x0E rev 2.8 TRIAL (tracking self-check TRACK_FAULT 15, assisting hand, MOTOR byte 6 bits 5-6; cal v10). 0x0D rev 2.7 TRIAL (opposing-hand gain H, bounded hand-over latch, hands-on level, engage blend, stock-rate slew; layout 4, cal v9). Code build: 0x01 rev 1, 0x02 rev 2, 0x03 rev 2.1, 0x04 rev 2.2, 0x05 rev 2.3, 0x06 rev 2.4,
                             # 0x07 rev 2.5 (engage seed routine, permit words, seed count on page TBAR byte 6),
                             # 0x08 rev 2.5.1 (state check and before-use steering words gated on mode_class, armed or
                             # steering at entry; stock mode never armed or steering), 0x09 rev 2.5.2 (cross-field
@@ -250,7 +250,16 @@ LAYOUT_VERSION = 5          # revision 3.0: 0x6B3 byte 1 bit 3 is AT_LIMIT (was 
 # ---------------------------------------------------------------------------------------------------------------------
 # Wire protocol M1 (protocol_m1.md)
 ADDR_LKAS = 0x243
-ADDR_FB_FAST = 0x6B2        # every 3rd cave tick in angle mode
+# Revision 3.2 (V5.2): the fast feedback frame's ID. 3.1 and earlier sent it on 0x6B2, the stock ID-table entry of
+# handle 2 (TX_ID_TABLE), the lowest-priority ID on bus 0: the panda's radar-race holds (extended frames with base ID
+# 0x21A, ~4-5 ms per 20 ms) and the backlog that drains after each one kept it off the bus for 40-50 ms (drive
+# 00000200). 0x219 is a standard ID below 0x21A, so it wins arbitration over every hold frame (a standard frame also
+# beats an extended frame with the same base) and over the post-hold backlog; it is the highest such ID no supported
+# Mazda uses on bus 0 or 2 (ERRATA "Revision 3.2" N1). can_transmit writes a handle's ID from the ROM table into its
+# mailbox on every send, so the move is one table halfword (STOCK_BYTES_CHANGED). 0x6B3 stays (N2).
+ADDR_FB_FAST_31 = 0x6B2     # revision 3.1 and earlier, and the stock table's entry for handle 2
+ADDR_FB_FAST_32 = 0x219     # revision 3.2
+ADDR_FB_FAST = ADDR_FB_FAST_32   # every 3rd cave tick in angle mode (the cave's ID; fb_fast_addr() is the spec's, REV32-gated)
 ADDR_FB_SLOW = 0x6B3        # every 3rd cave tick in angle mode (layout 2; was every 6th), paged
 REQ_ZERO = 0x800            # LKAS_REQUEST held here in every angle frame
 MARKER = 0x5                # P+8 [11:8]; stock camera and today's openpilot send 0x8 there
@@ -287,17 +296,73 @@ ID_AT_LIMIT = ID_AUTH_CLIP
 # Revision 3.0 (V5, 2026-12-13; v5_2026-12-13/PLAN.md section 1a). Code constants, not calibration words: the
 # calibration block, its CAL_ID and every limit stay those of cal_target_r9b.
 REV30 = True                # tests switch it off to run the 2.9 law on the same state layout
+# Revision 3.1 (V5.1, 2026-12-14; first V5 drive 000001ce: TRACK_FAULT after an assisted curve, v51_2026-12-14/dropout).
+# Code only: no state word, no calibration word, no layout change (ERRATA "Revision 3.1" Q1-Q3). The two table changes
+# that go with it are a calibration, cal_sources cal_target_r9c.
+REV31 = True                # tests switch it off to run the 3.0 law on the same state layout; needs REV30
+# Revision 3.2 (V5.2, 2026-12-17; drive 00000200 on 3b6c53852: 0x6B2 kept off the bus 40-50 ms by the panda's
+# radar-race holds and their backlog, the panda's feedback window closed and it refused DRIVE frames). Wire ID only
+# (ERRATA "Revision 3.2" N1-N3): the fast frame goes out on ADDR_FB_FAST_32 instead of 0x6B2, so its checksum (which
+# covers both address bytes) changes with it. No law, state, wire layout or calibration change.
+REV32 = True                # tests switch it off to run 3.1 (0x6B2) on the same code
+
+
+def fb_fast_addr():
+  """The fast feedback frame's ID as the spec sends it: ADDR_FB_FAST_32 under revision 3.2, else 0x6B2."""
+  return ADDR_FB_FAST_32 if REV32 else ADDR_FB_FAST_31
+
+
+# Revision 3.2 P1 (ERRATA "Revision 3.2" N6-N9; v51_highspeed_review_2026-12-17 REPORT section 6 P1; owner sign-off
+# 2026-12-17): the speed-gated THETA trim. The reference latch stores column twist and lash as a per-ignition offset
+# between 0x082 and THETA (-0.71 to +0.85 deg on 19 drives) that rides the car off lane centre at speed. On quiet ticks at
+# speed the trim learns SAS - THETA; the law steers by theta_law = theta + k(v) x trim, k 0 at and below 40 km/h. The
+# latch, the mismatch and drift monitors and the engage gate keep raw theta. Code constants, not calibration words
+# (CAL_ID 0xFA90 unchanged). New state words trim_q16, trim_app, trim_learn; page TRIM (id 4) on 0x6B3.
+REV32_TRIM = True           # tests switch it off to run 3.2 without the trim (V5.2 as first drafted); needs REV32
+TRIM_V_LEARN = 110          # learn at >= 55 km/h (v_raw, 0.5 km/h)
+TRIM_W = 16                 # |MOTOR_W| <= 16 x 0.1245 = 2.0 deg/s: the wheel still (the snapshot has no SAS rate; 0x082
+                            # comes at 67 Hz in 1/16 deg, too coarse for 2 deg/s at 250 Hz)
+TRIM_T = 77                 # |DRIVER_T| <= 77 = 3.0 counts of 0x240 (25.6 per count): no hand
+TRIM_SLOT = 300             # |slot_consumed| <= 300: no large output (a straight)
+TRIM_K_TAU = 26             # Q16 gain per quiet tick: tau = 65536 / 26 = 2521 ticks = 10.08 s
+TRIM_SLEW = 210             # at most 210 / 2^16 sixteenths a tick: 0.0501 deg/s
+TRIM_MAX = 16 << 16         # |trim| <= 1.0 deg (Q16 sixteenths), below latch_tol16's 1.5 deg
+TRIM_V0 = 80                # applied from 40 km/h (k = 0 at and below)
+TRIM_K_RECIP = 1093         # k_q15 = sat((v_raw - TRIM_V0) x 1093, 0, 2^15): full (1.0) from 55 km/h (v_raw 110)
+TRIM_Q15 = 1 << 15
+
+
+def trim_on():
+  """Revision 3.2 P1 is live: the 3.2 law (REV32) with the trim (REV32_TRIM), on the 2.8+ layout."""
+  return REV27_LAW and REV30 and REV31 and REV32 and REV32_TRIM
+# the integrator rules of 3.1 (ERRATA Q6; 2026-12-15, the 0.6 road-stiffness plant: one curve's integrator carried into
+# the mirrored curve with the wrong sign)
+I_FAST = 4                  # the integrator unwinds 4 times as fast while it opposes an error above I_FAST_E_A
+I_FAST_E_A = 320            # 2 deg (A = 1/160 deg)
+I_ZC = 100                  # |I| <= 100 output units when the shaped reference crosses zero faster than v_freeze
 STALL_W = 80                # |w_op| <= 80 x 0.1245 = 10 deg/s: the wheel counts as stalled
 STALL_E_A = 800             # |e| >= 5 deg (A = 1/160 deg): no stall term at small errors
 STALL_STEP = 8              # S grows by 8 output units a tick in a stall (a 600-unit gap in 0.3 s)
 STALL_DECAY = 32            # and falls by 32 a tick out of one
+STALL_LEAD = 8              # revision 3.0 predictive release: start S's release this many times early
 LATCH_AVG_SHIFT = 4         # the latch averages SAS - theta over the first 2^4 agreeing ticks
 LATCH_AVG_N = 1 << LATCH_AVG_SHIFT
 PAGE_IDENT, PAGE_LAW, PAGE_LOOP, PAGE_MOTOR, PAGE_TBAR, PAGE_SPEED = 0, 1, 2, 3, 4, 5
 PAGE_LAST = PAGE_SPEED
+# Revision 3.2 P1: page 4 is TRIM (layout 5 has not sent TBAR since 2.8 round 3; the ID is free and inside every receiver's
+# page range). Bytes 4-5 TRIM s16 (1/4096 deg, |.| <= 4096), byte 6 bit 0 LEARN (this tick was a quiet tick).
+PAGE_TRIM = PAGE_TBAR
 # Layout 3 (revision 2.2): SPEED takes the second TBAR slot, so TBAR goes from every 4th to every 8th 0x6B3 (48 -> 96 ms)
 # revision 2.8 round 3: TBAR dropped (it duplicated LAW DRIVER and 0x240), LAW twice per cycle (2.6.4: _ID_264)
 PAGE_SEQ = (PAGE_LOOP, PAGE_MOTOR, PAGE_LAW, PAGE_LOOP, PAGE_MOTOR, PAGE_LAW, PAGE_SPEED, PAGE_IDENT)
+PAGE_SEQ_31 = PAGE_SEQ
+# revision 3.2 P1: TRIM takes the second LOOP slot (LOOP every 96 ms, as SPEED and IDENT; MOTOR and LAW keep 48 ms)
+PAGE_SEQ_32 = (PAGE_LOOP, PAGE_MOTOR, PAGE_LAW, PAGE_TRIM, PAGE_MOTOR, PAGE_LAW, PAGE_SPEED, PAGE_IDENT)
+
+
+def page_seq():
+  """The 0x6B3 page cycle: PAGE_SEQ_32 while the trim is live (trim_on), else PAGE_SEQ (3.1's, or a compat run's)."""
+  return PAGE_SEQ_32 if (trim_on() and PAGE_SEQ == PAGE_SEQ_31) else PAGE_SEQ
 # Page SPEED payload, 24 bits big-endian: bit 23 SPEED_BAD (0xFFF8A168 != 0), bit 22 SUBST (0xFFF8A13A == 200 while
 # SPEED_BAD), bits 21-20 0, bits 19-10 0xFFF8A13A (slew target, saturated 0..600), bits 9-0 the speed the cave used
 # (0xFFF8A13E saturated 0..600). 0.5 km/h per count.
@@ -448,6 +513,13 @@ STATE_FIELDS = {
   "s_fall": (0x0B5, "u8"),
   "stall_s": (0x0B6, "s16"),
   "latch_sum": (0x0B8, "s16"),
+  # revision 3.2 P1: the THETA trim. trim_q16: SAS - THETA learned on quiet ticks at speed, Q16 sixteenths of a degree,
+  # |.| <= TRIM_MAX (saturated on every read, so a corrupted word is at most what learning could store); 0 while the
+  # reference is not latched. trim_app: the part applied this tick, k(v) x trim, 1/4096 deg (|.| <= 4096; wire THETA
+  # adds rtz(trim_app, 8)). trim_learn: 1 when this tick was a quiet tick (page TRIM byte 6 bit 0).
+  "trim_q16": (0x0BC, "s32"),
+  "trim_app": (0x0C0, "s16"),
+  "trim_learn": (0x0C2, "u8"),
   "tk": (0x1FC, "u8"),
   "tk_cmp": (0x1FD, "u8"),
 }
@@ -457,7 +529,7 @@ DR_N = 250          # 1.0 s of quiet ticks
 DR_ADD16 = 24       # 1.5 deg over the latch tolerance: 3 deg at latch_tol16 24 (study/s22: quiet |theta - SAS|
                     # sustained over 250 ticks <= 2.1 deg on 66 h of the owner's drives, 1.45 deg peak on the cave's
                     # own THETA in the three angle drives)
-STATE_USED = 0x0BC
+STATE_USED = 0x0C4
 assert STATE_USED <= STATE_SIZE and STATE_USED <= TK_KEEP_OFF and TK_KEEP_OFF % 4 == 0 and TK_KEEP_OFF + 4 == STATE_SIZE
 # revision 2.8 round 5 (review finding 1): the engage reference gate's own tolerance, a code constant (sixteenths):
 # 2.25 deg. A run starts only with |THETA - SAS| <= GATE_TOL16; the reference latch keeps latch_tol16 (1.5 deg at
@@ -520,8 +592,18 @@ assert SEED_USED <= SEED_SIZE and STATE_BASE + STATE_SIZE <= SEED_BASE and SEED_
 ALLOWED_SEED_STOCK_WRITES = {DEB_CTR: 2}
 # Every stock byte the 2.5 image changes outside the cave window 0x4BB00..0x4FFFF (builder and proofs). The cave
 # window itself holds the cave code, rodata and the calibration block. [read stock values]
+# Revision 3.2: the stock transmit ID table (can_transmit 0x38AA4 reads it at 0x38C44, `mov.w @(r0,r2),r13` with the
+# literal 0x38DB8, and writes the halfword to the mailbox's ID register on every send; no other reader in the listing).
+# Entries are the 11-bit ID << 2 (standard frame, RTR 0): handle 2 = 0x6B2 -> 0x1AC8. Stock sends handle 2 only from
+# its measurement sender 0x22108, gated by 0xFFF8A87E bit 1 (CCP key only, never set in any stock run): there the
+# patched table would put stock's measurement frame on 0x219 too; nothing else in stock mode reads the entry.
+TX_ID_TABLE = 0x42C74
+TX_ID_SITE = TX_ID_TABLE + 2 * TX_HANDLE_FAST          # 0x42C78
+TX_ID_STOCK = bytes.fromhex("1AC8")                     # 0x6B2 << 2
+TX_ID_PATCH = (ADDR_FB_FAST_32 << 2).to_bytes(2, "big")  # 0x219 << 2 = 0x0864
 STOCK_BYTES_CHANGED = (
   (0x37ED7, bytes([0x2D]), "F188 separator immediate (SWID), 0x2D -> 0x2B, unchanged since rev 1"),
+  (TX_ID_SITE, TX_ID_STOCK, "revision 3.2: transmit ID table, handle 2: 0x6B2 -> ADDR_FB_FAST_32 (ID << 2)"),
   (0x48C00, bytes.fromhex("0004B734"), "revision 2.5: seed hook literal -> the seed routine"),
   (0x490CC, bytes.fromhex("0004A43A"), "main hook literal -> the cave entry (unchanged since rev 1)"),
   (0x5FF80, None, "16-bit start-up ROM sum word over 0xC000-0x5FF7F (fix_checksums.py), recomputed"),
@@ -918,7 +1000,7 @@ def set_rev261_layout(on):
   CAL_HEADROOM = CAVE_END + 1 - CAL_ADDR - CAL_LENGTH
 
 
-_ID_27 = dict(BUILD_ID=0x12, LAYOUT_VERSION=5, CAL_VERSION=12, STATE_USED=0x0BC,
+_ID_27 = dict(BUILD_ID=0x14, LAYOUT_VERSION=5, CAL_VERSION=12, STATE_USED=0x0C4,
               PAGE_SEQ=(PAGE_LOOP, PAGE_MOTOR, PAGE_LAW, PAGE_LOOP, PAGE_MOTOR, PAGE_LAW, PAGE_SPEED, PAGE_IDENT))
 _ID_264 = dict(BUILD_ID=0x0C, LAYOUT_VERSION=4, CAL_VERSION=8, STATE_USED=0x0A2,
                PAGE_SEQ=(PAGE_LOOP, PAGE_MOTOR, PAGE_TBAR, PAGE_LAW, PAGE_LOOP, PAGE_MOTOR, PAGE_SPEED, PAGE_IDENT))
@@ -931,9 +1013,11 @@ def set_rev27(on):
   """Revision 2.7 on / off (tests/rev264compat.py: off = revision 2.6.4: the gain-ramp law, the v8 block at 0x4EC00,
   layout 4, BUILD 0x0C, rl_d, the 2.6.4 cross rules and monitor limit)."""
   global REV27_LAYOUT, REV27_LAW, TABLE_NAMES, STEER_WORDS, KNOT_TABLES, IO_WORDS, CAL_LAYOUT, CAL_LENGTH, CAL_OFFSETS
-  global CAL_HEADROOM, CROSS_RULES, MON_LIM, CAL_ADDR, BUILD_ID, LAYOUT_VERSION, CAL_VERSION, STATE_USED, PAGE_SEQ, REV30
+  global CAL_HEADROOM, CROSS_RULES, MON_LIM, CAL_ADDR, BUILD_ID, LAYOUT_VERSION, CAL_VERSION, STATE_USED, PAGE_SEQ, REV30, REV31, REV32
   REV27_LAYOUT = REV27_LAW = bool(on)
   REV30 = REV30 and bool(on)      # revision 3.0 builds on 2.9 only: the 2.6.4 law runs without it
+  REV31 = REV31 and bool(on)      # revision 3.1 builds on 3.0 only
+  REV32 = REV32 and bool(on)      # revision 3.2 (the fast frame on 0x219) is not part of any 2.6.4 compatibility run
   # the 2.7 words exist in CAL_DEFAULT (and so in every calibration dict and pin set) only while 2.7 is on
   for k in ("rl_q10",) + YLD_SCALARS + YLD_TABLES:
     if on and k not in CAL_DEFAULT:

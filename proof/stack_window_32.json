@@ -1,0 +1,12 @@
+{
+ "cave_sha256": "b83708f0b3c2ed3b719a09adf31cee452c27578f6fddece04eccf8f2572acc96",
+ "depth": 360,
+ "seed_depth": 88,
+ "entry_sp": "0xfff8bf78",
+ "window": [
+  "0xfff8be10",
+  "0xfff8bf77"
+ ],
+ "source": "cost.py on firmware/out/cave, cave b83708f0, revision 3.2 (fast frame on 0x219, P1 THETA trim, state base in r13; the trampoline saves r13, 16 bytes), 2026-12-17: stack_bytes_max_below_entry_sp 360, seed 88 (3.1: 364 / 88); the suite's bare_cost must reproduce it. proof/criteria_32.md U2",
+ "time": "2026-12-17"
+}

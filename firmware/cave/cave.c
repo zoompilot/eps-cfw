@@ -28,6 +28,14 @@
  * is read or written outside the state block.
  * Revision 2.6.3 (spec26): stage_ff saturates the whole feed-forward (capped part plus kv) to +-A(v) = auth_cap(v_raw).
  * No new state, no new calibration word, nothing new read or written outside the state block.
+ * Revision 3.1 (spec30 at 3.1, BUILD 0x13): stage_loop saturates the feed-forward to this tick's dlim as well (spec
+ * ff_dlim), and track_check judges the wrong-way push against the feed-forward and holds while the slew limiter brings
+ * the output round toward r. The integrator unwinds I_FAST times as fast against an opposing error above I_FAST_E_A
+ * (stage_loop) and is cut to I_ZC when the reference crosses zero above v_freeze (stage_shaper). No new state, no new
+ * calibration word, nothing new read or written outside the state block.
+ * Revision 3.2 (spec30 at 3.2, BUILD 0x14): the fast feedback frame goes out on ADDR_FB_FAST (0x219) instead of 0x6B2.
+ * The ID itself is the stock transmit table's entry for handle 2, which the builder rewrites (consts.TX_ID_SITE); here
+ * only the checksum, which covers both address bytes, follows it. No other code change.
  */
 #include "cave.h"
 
@@ -100,7 +108,8 @@ NOINLINE void snapshot(struct tick_in *in) {
   in->auth_binds = 0;
 }
 
-/* Telemetry transmit (spec AngleRef.tx_send): bit 0 = 0x6B2 (handle 2), bit 1 = 0x6B3 (handle 1), 0x6B2 first as the
+/* Telemetry transmit (spec AngleRef.tx_send): bit 0 = the fast frame (handle 2; 0x6B2 up to 3.1, ADDR_FB_FAST 0x219 from
+ * 3.2, by the patched ID table: the names below keep "6B2"), bit 1 = 0x6B3 (handle 1), the fast frame first as the
  * stock sender 0x22108 does. The 8 payload bytes go to the handle's stock buffer, then can_transmit(handle) copies
  * them to the handle's dedicated mailbox. A refused frame (stack offline, group disabled, mailbox still busy) is
  * dropped. Revision 2.5.4 (spec tx_hand_back): 0x6B2/0x6B3 are the lowest-priority ids on the bus, so in a burst the
@@ -694,6 +703,24 @@ NOINLINE void accept(int32_t tgt) {
 
 /* ============================================================================================ stage 2: feedback === */
 
+/* Revision 3.2 P1 (ERRATA N6): the speed-gated THETA trim. On a quiet tick (>= 55 km/h, SAS valid, wheel still, no hand,
+ * small output) the trim moves toward SAS - theta (clamped to +-1 deg) with tau 10 s, at most 0.05 deg/s, within +-1 deg.
+ * Applied with k(v) = sat((v - 40 km/h) / 15 km/h, 0, 1): exactly 0 at and below 40 km/h. Returns the applied part, A.
+ * |x| <= K is tested as (uint32)(x + K) <= 2K (x is s16 here, no wrap). */
+static inline __attribute__((always_inline)) int32_t stage_trim(const struct tick_in *in, int32_t theta16, int32_t sas_ok) {
+  int32_t v = in->v_raw;
+  int32_t trim = ssat(ST->trim_q16, TRIM_MAX);
+  int32_t quiet = v >= TRIM_V_LEARN && sas_ok && (uint32_t)(in->motor_w + TRIM_W) <= 2 * TRIM_W &&
+                  (uint32_t)(in->driver_t + TRIM_T) <= 2 * TRIM_T &&
+                  (uint32_t)(ST->slot_consumed + TRIM_SLOT) <= 2 * TRIM_SLOT;
+  if (quiet) trim = ssat(trim + ssat(rtz((ssat(in->sas - theta16, TRIM_MAX >> 16) * Q16 - trim) * TRIM_K_TAU, 16), TRIM_SLEW), TRIM_MAX);
+  ST->trim_q16 = trim;
+  ST->trim_learn = (uint8_t)quiet;
+  int32_t app = rtz(sat((v - TRIM_V0) * TRIM_K_RECIP, 0, TRIM_Q15) * rtz(trim, 8), 15);
+  ST->trim_app = (int16_t)app;
+  return rtz(app * A_PER_M16, 8);
+}
+
 /* Returns theta_ok (0 = spec None); *theta_a = theta in A, op sign, when theta_ok. */
 NOINLINE int32_t stage_feedback(const struct tick_in *in, int32_t *theta_a) {
   int32_t m_rel = in->m_rel;
@@ -704,8 +731,7 @@ NOINLINE int32_t stage_feedback(const struct tick_in *in, int32_t *theta_a) {
   int32_t cal_live = ST->cal_state == 1;
   if (!ST->ref_latched && !cal_live) {
     ST->latch_ctr = 0;            /* revision 2.5: no latch attempt without a valid calibration */
-    ST->theta16 = 0;
-    return 0;
+    return theta_none();
   }
   if (!ST->ref_latched) {
     /* revision 2 (11b): latch ticks count only while the wheel is still, |0x406A| <= latch_w_max */
@@ -728,8 +754,7 @@ NOINLINE int32_t stage_feedback(const struct tick_in *in, int32_t *theta_a) {
       ST->mm_ctr = 0;
       ST->dr_ctr = 0;
     } else {
-      ST->theta16 = 0;
-      return 0;
+      return theta_none();
     }
   }
   int32_t ref = ST->ref_m16;
@@ -738,8 +763,7 @@ NOINLINE int32_t stage_feedback(const struct tick_in *in, int32_t *theta_a) {
      * call (stock mode included); as the mismatch unlatch, without a fault */
     ST->ref_latched = 0;
     ST->latch_ctr = 0;
-    ST->theta16 = 0;
-    return 0;
+    return theta_none();
   }
   int32_t theta16 = -(m_rel - ref);
   ST->theta16 = (int16_t)ssat(theta16, S16_SYM);
@@ -765,12 +789,24 @@ NOINLINE int32_t stage_feedback(const struct tick_in *in, int32_t *theta_a) {
   if (cal_live && (n >= CAL_S32(CAL_mm_ticks) || dc >= DR_N)) {
     ST->ref_latched = 0;
     ST->latch_ctr = 0;
-    ST->theta16 = 0;
     if (ST->mode_class == 1) latch_fault(R_ANGLE_MISMATCH);
-    return 0;
+    return theta_none();
   }
-  *theta_a = theta16 * A_PER_M16;
+  /* revision 3.2 P1: the law's theta is theta_law = theta + k(v) x trim; everything above (latch, mismatch, drift) and the
+   * engage gate (ST->theta16) keep raw theta */
+  *theta_a = theta16 * A_PER_M16 + stage_trim(in, theta16, sas_ok);
   return 1;
+}
+
+/* Revision 3.2 P1: no reference this tick (not latched, or just unlatched): THETA 0 and the trim reset with it. */
+/* AngleRef.theta_none: no reference this tick (not latched, or dropped on this call): THETA 0 and (revision 3.2 P1)
+ * the trim reset with it, so every new latch starts the trim from 0. Returns 0 (theta_ok false). */
+NOINLINE int32_t theta_none(void) {
+  ST->theta16 = 0;
+  ST->trim_q16 = 0;
+  ST->trim_app = 0;
+  ST->trim_learn = 0;
+  return 0;
 }
 
 /* mm_tol16 + rtz(mm_kw_q16 * |0x406A|, 16) + rtz(mm_kt_q16 * |0xFFF8500C|, 16), 1/16 deg */
@@ -937,7 +973,7 @@ NOINLINE int32_t interp_floor(uint32_t tab, int32_t v_raw) {
 NOINLINE int32_t auth_cap(int32_t v_raw) { return interp_floor(CAL_auth_d, v_raw); }
 
 /* Revision 2.3 P2: F(v) into *cap and 1 when FLAG_FF_CAP is set; 0 (the spec's None) when it is clear. */
-NOINLINE int32_t ff_cap(int32_t v_raw, int32_t *cap) {
+inline __attribute__((always_inline)) int32_t ff_cap(int32_t v_raw, int32_t *cap) {
   *cap = interp_floor(CAL_ffcap_d, v_raw);
   return 1;
 }
@@ -967,7 +1003,9 @@ static inline __attribute__((always_inline)) int32_t stage_assist(const struct t
 
 /* Revision 2.8 (spec track_check): the tracking self-check. tw = +-1, so e x tw = |e|, T x tw > tc_t, w x tw > tc_w and
  * theta x tw >= stall are the spec's tests exactly. |s| <= 2^15, G <= 4096 (g_ok): |s x G| <= 2^27; TC_FRAC_Q8 x 4 x
- * dlim <= 716 x 1724; dlim x 128 <= 2^18; the counter stays <= tc_n - 1 + TC_KW <= TC_CTR_BOUND (a trip resets it). */
+ * dlim <= 716 x 1724; dlim x 128 <= 2^18; the counter stays <= tc_n - 1 + TC_KW <= TC_CTR_BOUND (a trip resets it).
+ * Revision 3.1: |in->ff| <= dlim <= 1724, so in->ff x tw x 1024 < 2^21; d_pre is this tick's D before saturation
+ * (stage_loop wrote it), |d_pre| < 2^31 by the spec's width proof, x tw = +-1. */
 /* the band and stall tables are code constants read through interp_floor's calibration-relative offset (the
  * subtraction wraps mod 2^32, so CAL_ADDR + off is the table's own address) */
 static const int32_t TC_BAND_T[N_SPD] = TC_BAND_A_INIT, TC_STALL_T[N_SPD] = TC_STALL_A_INIT;
@@ -994,8 +1032,10 @@ static inline __attribute__((always_inline)) int32_t track_check(const struct ti
   } else if (ae <= band || (hnd && dtw >= 0 && ae <= band + (int32_t)udiv24((uint32_t)(band * imin(ht - ton, dd)), (uint32_t)dd))) {
     if (c > 0) c--;
   } else if (!(gain < Q16 || taper_k < Q16 || (f & 1) || -(int32_t)in->motor_w * tw > TC_W || (hnd && dtw < 0 && dtw >= in->ff * tw * 1024) ||
+               (rl == 1 && dtw < 0 && ST->d_pre * tw > 0) ||   /* revision 3.1: the slew limiter unwinding the output toward r */
                (lim && (v_raw <= TC_V0 || theta_a * tw >= interp_floor(TC_TAB(TC_STALL_T), v_raw))))) {
-    c += (rl == 0 && dtw < -(dlim * 128)) ? TC_KW : 1;
+    /* revision 3.1: wrong-way only beyond the feed-forward's own push away from r (in->ff, after the dlim clamp) */
+    c += (rl == 0 && dtw < -(dlim * 128) && dtw < in->ff * tw * 1024) ? TC_KW : 1;
   }
   ST->tc_ctr = (uint16_t)c;
   return c >= n;
@@ -1084,6 +1124,13 @@ NOINLINE void stage_shaper(const struct tick_in *in, int32_t c_a) {
     v = 0;
   }
   if (at_clamp || r == lim8 || r == -lim8) set_flag(ID_SHAPER_CLAMP);
+  /* revision 3.1 (spec stage_shaper, ERRATA Q6): the reference crossed zero on this update (old and new r_q8 strictly
+   * on opposite sides: the 64-bit product is negative; 0 on either side gives 0) above v_freeze (|v| > vf, vf >= 0):
+   * |I| <= I_ZC output units. ST->r_q8 is still the word stage_shaper read at entry. The product form is 20 bytes
+   * shorter than the four sign tests, and the code window is nearly full. */
+  int32_t vf = CAL_S32(CAL_v_freeze_q8);
+  if ((int64_t)ST->r_q8 * (int64_t)r < 0 && (v > vf || v < -vf))
+    ST->i_q16 = ssat(ST->i_q16, I_ZC * Q16);
   ST->r_q8 = r;
   ST->v_q8 = v;
 }
@@ -1098,6 +1145,15 @@ NOINLINE int32_t taper(int32_t theta_a) {
 /* revision 2.2: the taper freezes the integrator only while the output points outward (sign d_sat == sign theta) */
 NOINLINE int32_t taper_freezes(int32_t taper_k, int32_t d_sat, int32_t theta_a) {
   return taper_k < Q16 && ((d_sat > 0 && theta_a > 0) || (d_sat < 0 && theta_a < 0));
+}
+
+/* revision 3.0 predictive release (spec stall_term): the reference closing on the wheel at c = -sg x v_q8 (A/256 a
+ * tick) reaches it in |e| x 256 / c ticks, S needs |S| / rl_release_d to release; true within STALL_LEAD x that.
+ * |S| <= d_max, c <= RATE_CAP_Q8, |e| <= e_sat_a: both products fit s32. A leaf, so stage_loop's frame does not grow. */
+NOINLINE static int32_t stall_closing(int32_t sv, int32_t e, int32_t sg) {
+  int32_t c = -sg * ST->v_q8;
+  int32_t rr = imax(1, imin(CAL_S32(CAL_rl_release_d), RL_RELEASE_D_MAX));
+  return c > 0 && iabs(sv, 0x7FFFFFFF) * c * STALL_LEAD >= iabs(e, 0x7FFFFFFF) * Q8 * rr;
 }
 
 /* revision 2.6.2: the w_op FIR's weights (consts.WOP_FIR_W via gen_consts.h) */
@@ -1128,7 +1184,9 @@ NOINLINE int32_t stage_loop(struct tick_in *in, int32_t theta_a, int32_t c_a, in
   int32_t w_ref = ssat(mul_shr16(interp(CAL_kpo_q16, v_raw), e) + w_ff, CAL_S32(CAL_w_ref_max));
   int32_t ew = ssat(w_ref - w_op, CAL_S32(CAL_ew_sat));
   int32_t d = mul_shr16(interp(CAL_kpi_q16, v_raw), ew) + i_term;
-  in->ff = (int16_t)stage_ff(v_raw);   /* |FF| <= A(v) <= d_max: fits */
+  /* revision 3.1 (spec ff_dlim): the whole feed-forward also saturated to this tick's dlim = min(d_max, stock
+   * limit) >= 1, so |FF| <= min(A(v), dlim): no part of it lies beyond the saturation of D */
+  in->ff = (int16_t)ssat(stage_ff(v_raw), in->dlim);   /* |FF| <= A(v) <= d_max: fits */
   d = d + in->ff;
   /* revision 2.8 (spec stage_assist): no demand against an assisting hand; dr = +-1 whenever ast is 1, so
    * (d ^ dr) < 0 is "d of the other sign" (d = 0 gives 0 either way) */
@@ -1147,7 +1205,8 @@ NOINLINE int32_t stage_loop(struct tick_in *in, int32_t theta_a, int32_t c_a, in
     sv = 0;
   } else {
     int32_t ws = sg > 0 ? CAL_S32(CAL_w_ref_max) : -CAL_S32(CAL_w_ref_max);
-    if (iabs(w_op, 0x7FFFFFFF) <= STALL_W && iabs(e, 0x7FFFFFFF) >= STALL_E_A && w_ref == ws) {
+    /* revision 3.0 predictive release (stall_closing): not a stall while the reference is closing on the wheel */
+    if (iabs(w_op, 0x7FFFFFFF) <= STALL_W && iabs(e, 0x7FFFFFFF) >= STALL_E_A && w_ref == ws && !stall_closing(sv, e, sg)) {
       sv = sv + sg * STALL_STEP;
     } else {
       sv = sg * imax(0, sv * sg - STALL_DECAY);
@@ -1172,7 +1231,17 @@ NOINLINE int32_t stage_loop(struct tick_in *in, int32_t theta_a, int32_t c_a, in
                    sv != 0;          /* revision 3.0: and while the stall term is on (at the limit) */
   if (sat_out || sv != 0) set_flag(ID_AT_LIMIT);   /* revision 3.0 (F4) */
   int32_t i = ST->i_q16;
-  if (!frozen) i = i + ssat(mul_shr0(interp(CAL_ki_q16, v_raw), ssat(e, E_INT_SAT)), CAL_S32(CAL_i_step_max_q16));
+  if (!frozen) {
+    int32_t step = ssat(mul_shr0(interp(CAL_ki_q16, v_raw), ssat(e, E_INT_SAT)), CAL_S32(CAL_i_step_max_q16));
+    /* revision 3.1 (ERRATA Q6): the integrator opposing an error above I_FAST_E_A unwinds I_FAST times as fast and
+     * stops at zero. |step| <= I_FAST x i_step_max, |i| <= i_max: the sums fit (width_proof). "Opposes" and "would
+     * pass through zero" are the spec's sign tests as the sign of a 64-bit product (strictly opposite signs). */
+    if ((int64_t)i * (int64_t)e < 0 && iabs(e, 0x7FFFFFFF) > I_FAST_E_A) {
+      step = step * I_FAST;
+      if ((int64_t)i * (int64_t)(i + step) < 0) step = -i;
+    }
+    i = i + step;
+  }
   /* revision 2.6: |I| <= min(i_max(v), dlim) on every steering tick, frozen or not */
   ST->i_q16 = ssat(i, imin(interp(CAL_i_max_q16, v_raw), dlim * Q16));
   return d_sat;
@@ -1344,10 +1413,11 @@ NOINLINE int32_t armed_bit(void) {
          ST->reason != R_CAL_INVALID;
 }
 
-/* 0x6B2: THETA s16, REF s16 (0.1 deg), RATE s12 + flags, REASON | ctr, checksum. Built in ST->tx_fast. */
+/* The fast frame (0x6B2 up to 3.1, ADDR_FB_FAST from 3.2): THETA s16, REF s16 (0.1 deg), RATE s12 + flags, REASON | ctr,
+ * checksum over ADDR_FB_FAST. Built in ST->tx_fast. */
 NOINLINE void frame_fast(const struct tick_in *in, int32_t ctr) {
   volatile uint8_t *b = ST->tx_fast;
-  int32_t theta = ST->theta16;
+  int32_t theta = ssat(ST->theta16 + rtz(ST->trim_app, 8), S16_SYM);   /* revision 3.2 P1: theta_law, 1/16 deg */
   int32_t ref = ssat(rtz(ST->r_q8, 12), S16_SYM);
   int32_t rate = sat(rtz(-(int32_t)in->motor_w, 2), -2047, 2047);
   int32_t reason = ST->reason;
@@ -1404,6 +1474,12 @@ NOINLINE void frame_slow(const struct tick_in *in, int32_t ctr, int32_t page) {
     /* revision 2.8: bit 5 AT_LIMIT (steering), bit 6 ASSIST (steering, not latched) */
     if (run && (f & 1)) h |= 32;
     b[6] = (uint8_t)(((flags & ID_SHAPER_CLAMP) ? 1 : 0) | (h << 1));
+  } else if (page == PAGE_TRIM) {
+    /* revision 3.2 P1: TRIM s16 (1/4096 deg), byte 6 bit 0 LEARN */
+    int32_t t = ssat(rtz(ST->trim_q16, 8), TRIM_MAX >> 8);
+    b[4] = (uint8_t)(t >> 8);
+    b[5] = (uint8_t)t;
+    b[6] = (uint8_t)(ST->trim_learn & 1);
   } else {
     /* revision 2.2: bit 23 SPEED_BAD, bit 22 SUBST, bits 19-10 0xFFF8A13A, bits 9-0 the speed used, 0..600 each */
     int32_t bad = in->speed_bad != 0;

@@ -46,9 +46,18 @@ def tree_sha(d, exts=None):
   return sha(json.dumps(rows).encode())
 
 
+# Owner ruling 2026-12-14 (proof/ruling_2026-12-14_m2_reuse.md), one time: the 3.0 spec tree whose only change from
+# the tree the 217 verdicts of 2026-12-14 ran under is spec30/tests/test_neg_direct.py (its 2.9 gate fixed, the keeps-sign
+# direct test added; the ladder does not read it) keys as that tree. Any other spec change misses this map and reruns.
+SPEC_TREE_REUSE = {"68defbf8ca34d7f98adeec2717462daed4d08e648882da768077ce27db29f21b": "8f73c58e2cea98badf2f82788a19905da49af90247e7c3a0a38f1bf18eac2318",
+                   # + spec30/negative_controls.py: neg_r30_stall_keeps_sign listed (owner 2026-12-14, same ruling)
+                   "69b9b7236fec5e226ba1bc351e439ddf22a3248c543d23788b5abc5813be37d9": "8f73c58e2cea98badf2f82788a19905da49af90247e7c3a0a38f1bf18eac2318"}
+
+
 def components(mutant_dir, spec, harness_dir, l3, emulator):
+  st = tree_sha(spec)
   return {"mutant_cave_sha256": sha(open(os.path.join(mutant_dir, "cave.bin"), "rb").read()),
-          "spec_dir_sha256": tree_sha(spec), "harness_sha256": tree_sha(harness_dir, (".py",)),
+          "spec_dir_sha256": SPEC_TREE_REUSE.get(st, st), "harness_sha256": tree_sha(harness_dir, (".py",)),
           "ladder": {"L1": "ticks.py --golden-only", "L3": ["ticks.py"] + list(l3),
                      "L4": "seed_unit.py --n 2000 (neg_seed_*) / unit.py --only24"},
           "emulator": emulator}

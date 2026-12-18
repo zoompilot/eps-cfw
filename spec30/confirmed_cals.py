@@ -76,6 +76,20 @@ DECISION_264Q = ('DECISIONS.md 2026-12-09 "lead (owner away), FINAL TUNING for f
                  'owner\'s pre-signature" ("I pre sign your tunings so you can provide final image while I am away") '
                  '(cal_target_r8q)')
 DECISION_28 = ("owner approval 2026-12-10 of cal_target_r9b (rev 2.8 trial round 5 brief; no DECISIONS.md entry yet)")
+# Revision 3.1: cal_target_r9c = cal_target_r9b with ffcap_d [650, 900, 862, 862, 862, 862] (r9b [650, 900, 1400, 2208,
+# 2208, 2208]) and ks_q16 [15324, 18729, 18432, 20480, 26624, 34406] (r9b [15324, 18729, 24688, 34592, 31328, 43076]);
+# every other value as cal_target_r9b's confirmed set. History: on 2026-12-14 the owner approved r9c with ks_q16 x 0.75
+# from 40 km/h ("I approve, continue and complete the firmware so we can test on car"); that table was withdrawn on
+# 2026-12-15 (the result turned on the scale) and replaced by the fitted one above, which rests on the owner's session
+# sign-off of 2026-12-15 for the coordinator's recommendations as a whole ("I sign off on what you recommend for this
+# session, I expect to come back to the safe, performant, and dropout free firmware ready to flash on unstable-danger";
+# "I want the BEST implementations in this firmware"), relayed by the coordinator: not the owner's word on these
+# numbers one by one. Pinned below field by field (all 75 fields) [executed 2026-12-15: compared with the block
+# serialise_cal builds from cal_sources.load("cal_target_r9c"), 75 of 75 equal; tests/test_rev27.py
+# test_r9c_confirmed_pin]. No eps_angle/DECISIONS.md entry yet. The decision covers these values only: no image, no
+# flashing.
+DECISION_31 = ("owner session sign-off 2026-12-15 of cal_target_r9c (rev 3.1: ffcap_d at the stock limit's floor from "
+               "40 km/h, KS fitted to logged hands-off holds from 40 km/h)")
 CONFIRMED_TAG = "[owner confirmed: " + DECISION + "]"
 DECISIONS = {
   "cal_fd_r5": DECISION + "; kv_q16 / kv_sat: " + DECISION_261,
@@ -85,6 +99,7 @@ DECISIONS = {
   "cal_target_r8p": DECISION_264 + "; not chosen as the final tuning (margin finding, see DECISION_264Q)",
   "cal_target_r8q": DECISION_264Q,
   "cal_target_r9b": DECISION_28,
+  "cal_target_r9c": DECISION_31,
 }
 
 CONFIRMED = {
@@ -501,6 +516,84 @@ CONFIRMED = {
     "kpi_q16": [11306, 11306, 56530, 113060, 113060, 113060],
     "kpo_q16": [171080, 177660, 42112, 29610, 38164, 49350],
     "ks_q16": [15324, 18729, 24688, 34592, 31328, 43076],
+    "kv_q16": [6400, 6400, 4800, 0, 0, 0],
+    "kv_sat": 450,
+    "latch_ticks": 25,
+    "latch_tol16": 24,
+    "latch_w_max": 40,
+    "law_dn_q16": 4096,
+    "law_floor_q16": 0,
+    "law_hi": 768,
+    "law_latch_n": 188,
+    "law_release_n": 25,
+    "law_shelf_q16": 16384,
+    "law_stock_n": 120,
+    "law_t0": 435,
+    "law_t1": 512,
+    "law_t2": 512,
+    "law_t3": 640,
+    "law_toff": 384,
+    "law_up_q16": 524,
+    "lock_a": 77440,
+    "mm_kt_q16": 0,
+    "mm_kw_q16": 2611,
+    "mm_ticks": 10,
+    "mm_tol16": 96,
+    "rate_a2w_q8": 3213,
+    "rej_max": 3,
+    "rl_d": 5,
+    "rl_q10": 5296,
+    "rl_release_d": 8,
+    "seed_n": 50,
+    "shaper_acc_max_q8": 819,
+    "shaper_k1": 419,
+    "shaper_k2": 10486,
+    "shaper_rate_max_q8": 40960,
+    "spd_axis": [0, 40, 80, 120, 160, 240],
+    "stale_ticks": 25,
+    "t_freeze": 256,
+    "taper_slope_q16": 10,
+    "taper_zero_a": 75200,
+    "tc_n": 250,
+    "v_freeze_q8": 3277,
+    "w_ref_max": 6425,
+  },
+  # DECISION_31: cal_target_r9c as built, every field
+  "cal_target_r9c": {
+    "ast_a": [14400, 8118, 2646, 1294, 574, 346],
+    "ast_t": 256,
+    "auth_d": [2208, 2208, 2208, 2208, 2208, 2208],
+    "auth_step_q16": 1311,
+    "cap_a": 75200,
+    "d_max": 2208,
+    "e_sat_a": 131071,
+    "eng_q8": [0, 0, 0, 0, 0, 0],
+    "ew_sat": 16000,
+    "ff_knee_q8": 82,
+    "ffcap_d": [650, 900, 862, 862, 862, 862],
+    "flags": 3,
+    "g_max": 1024,
+    "g_min": 128,
+    "global_scale_q16": 65536,
+    "h_dmin": 28,
+    "h_k_q16": 214,
+    "h_lo": 614,
+    "h_n": 12,
+    "h_up_q16": 1311,
+    "hands_n_off": 50,
+    "hands_n_on": 50,
+    "hands_t_off": 205,
+    "hands_t_on": 256,
+    "i_max_q16": [13107200, 13107200, 90374144, 56492032, 56492032, 56492032],
+    "i_step_max_q16": 131072,
+    "kd_pd_q16": [5653, 5653, 4522, 4522, 4522, 4522],
+    "kf_d": [14, 14, 55, 78, 78, 66],
+    "kff_q16": [65536, 65536, 65536, 65536, 65536, 65536],
+    "ki_q16": [114, 73, 177, 228, 227, 272],
+    "kp_pd_q16": [12486, 10216, 20999, 25540, 31215, 4540],
+    "kpi_q16": [11306, 11306, 56530, 113060, 113060, 113060],
+    "kpo_q16": [171080, 177660, 42112, 29610, 38164, 49350],
+    "ks_q16": [15324, 18729, 18432, 20480, 26624, 34406],
     "kv_q16": [6400, 6400, 4800, 0, 0, 0],
     "kv_sat": 450,
     "latch_ticks": 25,

@@ -62,15 +62,15 @@ def _trace(name, cls=None):
                      dlim=getattr(ref, "_dlim", None), hi=st("hi_ctr"), reason=st("reason"), fast=bytes(o["tx_fast"]),
                      slow=bytes(o["tx_slow"]), pend=o["tx_pending"], steering=st("steering"),
                      blend=st("blend"), v=st("v_q8"), sc=st("slot_consumed"), gh=st("gh"), d=st("d_pre"), i=st("i_q16"), hc=st("h_ctr"), tgt=st("tgt_acc"), stk=ref.mem.rd(C.STOCK_OVR_CNT, "u16"), L=getattr(ref, "stock_l", 0), off=st("off_ctr"),
-                     tc=st("tc_ctr"), tcf=st("tcf")))
+                     tc=st("tc_ctr"), tcf=st("tcf"), ffo=getattr(ref, "_ffo", None)))
   return ref, rows
 
 
 def test_ids():
-  assert (C.BUILD_ID, C.CAL_VERSION, C.LAYOUT_VERSION) == ((0x12, 12, 5) if C.REV30 else (0x11, 12, 4))   # revision 3.0: BUILD 0x12, layout 5, calibration v12 unchanged
+  assert (C.BUILD_ID, C.CAL_VERSION, C.LAYOUT_VERSION) == (0x14, 12, 5) and C.REV30 and C.REV31 and C.REV32   # revision 3.2: BUILD 0x14; layout 5 and calibration v12 as 3.0
   assert C.CAL_ADDR == 0x4F00C and C.CAL_LENGTH == 4084 and C.CAL_ADDR % 4 == 0
   assert C.CAL_ADDR + C.CAL_LENGTH + C.CAL_RESERVE == C.CAVE_END + 1 == 0x50000 and C.CAL_RESERVE == 0
-  assert C.STATE_USED == (0x0BC if C.REV30 else 0x0B8) and C.STATE_FIELDS["tc_ctr"] == (0x0B0, "u16") and C.STATE_FIELDS["tcf"] == (0x0B2, "u8") and "yld" not in C.STATE_FIELDS and not any(k.startswith("yld") for k in C.CAL_OFFSETS)
+  assert C.STATE_USED == 0x0C4 and C.STATE_FIELDS["tc_ctr"] == (0x0B0, "u16") and C.STATE_FIELDS["tcf"] == (0x0B2, "u8") and "yld" not in C.STATE_FIELDS and not any(k.startswith("yld") for k in C.CAL_OFFSETS)
   for dead in C.DEAD_27_SCALARS + C.DEAD_27_DERIVED + C.DEAD_27_TABLES + ("rl_d",):
     assert dead not in C.CAL_OFFSETS
   assert C.RL_Q10_MAX == C.MON_LIM == 169490 >> 5 == 5296
@@ -381,7 +381,10 @@ def test_release_after_h_is_bumpless():
   integrator does not move (pinned words); the gain comes back by 1311 per tick; no slot step is above the 15-unit
   slew; the reason stays STEERING and nothing latches."""
   _, rows = _trace("r27_release")
-  for a, i_want in ((400, -6602880), (1600, -7011228)):      # 2.9: the second hold starts from a different state
+  # 2.9: the second hold starts from a different state; 3.1: and from another again (the feed-forward cut to dlim
+  # 862 at 70 km/h on the way there; 3.0: -7011228)
+  # (3.1 with the integrator rules: -4044720; with the clamp alone it was -6452400)
+  for a, i_want in ((400, -6602880), (1600, -4044720)):
     seg = rows[a:a + 1200]
     assert all(r["i"] == i_want for r in seg[14:550])
     assert [seg[j]["gh"] for j in (499, 500, 501, 549)] == [0, 1311, 2622, 65536]
@@ -561,12 +564,16 @@ def test_backstop_pushes_latch_only_on_stocks_counter():
 # per level (20, -20, 31, -31, 40, -40, full scale, -full scale): latched at the end, the slot at the end, the lowest
 # H gain, the largest |reference - target| in A (160 per deg) on unlatched ticks
 PINNED = {
-  "r27_pinned_20": [(0, 199, 65536, 480), (0, 196, 65536, 480), (0, -20, 27016, 480), (1, 0, 27016, 480),
+  # 3.1 integrator rules: two end slots at 20 km/h (3.0: 196, -20) and one more at 110 km/h
+  "r27_pinned_20": [(0, 199, 65536, 480), (0, 220, 65536, 480), (0, -11, 27016, 480), (1, 0, 27016, 480),
                     (0, 0, 0, 480), (0, 0, 0, 480), (0, 0, 0, 480), (0, 0, 0, 480)],
-  "r27_pinned_60": [(0, -38, 65536, 480), (0, -23, 65536, 480), (0, -38, 27016, 480), (1, 0, 27016, 480),
-                    (0, -29, 0, 480), (0, 0, 0, 480), (0, -38, 0, 480), (0, 0, 0, 480)],
-  "r27_pinned_110": [(0, -8, 65536, 777), (0, 11, 65536, 777), (0, -7, 27016, 777), (1, 0, 27016, 693),
-                     (0, 5, 0, 777), (0, 0, 0, 777), (0, 2, 0, 777), (0, 0, 0, 777)],      # 2.9: two end slots (fast fall)
+  # 3.1: the end slots at 60 and 110 km/h (the toy column's closed loop with the feed-forward cut to dlim 862; latch,
+  # lowest gain and reference lag as 3.0, whose end slots were -38, -23, -38, 0, -29, 0, -38, 0 and -8, 11, -7, 0, 5,
+  # 0, 2, 0)
+  "r27_pinned_60": [(0, -11, 65536, 480), (0, 14, 65536, 480), (0, -8, 27016, 480), (1, 0, 27016, 480),
+                    (0, -2, 0, 480), (0, 0, 0, 480), (0, -5, 0, 480), (0, 0, 0, 480)],
+  "r27_pinned_110": [(0, 0, 65536, 777), (0, 31, 65536, 777), (0, 0, 27016, 777), (1, 0, 27016, 693),
+                     (0, 8, 0, 777), (0, 0, 0, 777), (0, 31, 0, 777), (0, 0, 0, 777)],      # 2.9: two end slots (fast fall)
 }
 
 
@@ -929,7 +936,9 @@ def test_r28_drift_drops_the_reference():
   (ANGLE_INVALID) while the SAS still disagrees; the SAS agreeing again: re-latched, the count at 0, steering to the end."""
   ref, rows = _trace("r28_drift")
   k = next(i for i, r in enumerate(rows) if r["o"]["reason"] == C.R_ANGLE_MISMATCH)
-  over = [i for i, r in enumerate(rows[:k]) if abs(r["inp"]["sas16"]) > 48]
+  # |raw theta - SAS| (reference word 0 here: sas16 + m_rel). 3.2 P1: at 60 km/h the trim follows the SAS by up to
+  # 1 deg and the wheel with it the other way, so raw theta leaves the SAS before the SAS alone passes 3 deg
+  over = [i for i, r in enumerate(rows[:k]) if abs(r["inp"]["sas16"] + r["inp"]["m_rel"]) > 48]
   assert over and k - over[0] >= C.DR_N - 1 and k - over[0] < C.DR_N + 10, (k, over[:1])
   back = next(i for i in range(k, len(rows)) if rows[i]["steering"])
   assert all(not r["steering"] for r in rows[k:2200]) and back > 2200
@@ -949,7 +958,7 @@ def test_r28_driver_hold_excuses_15_counts(name):
 
 # ---- revision 2.9 (tester drives 2026-12-11) --------------------------------------------------------------------------
 def test_r29_ids_and_stall_table():
-  assert C.BUILD_ID == (0x12 if C.REV30 else 0x11) and C.REV29
+  assert C.BUILD_ID == 0x14 and C.REV29
   assert C.TC_STALL_A == (0, 6400, 960, 544, 544, 480) and C.CODE_TABLES["tc_stall_a"] == C.TC_STALL_A
 
 
@@ -1049,3 +1058,936 @@ class R29RefPinned(A.AngleRef):
   (R29RefPinned, "r27_stockn")])
 def test_r29_negative_mutants_are_caught(cls, name):
   assert _differs(cls, name)
+
+
+# ---- revision 3.0 (criteria_30 T17): the latch on the SAS mean ----------------------------------------------------
+def _latch_offset(off_deg, rev30):
+  """THETA - SAS after the latch on a still wheel at 12 deg, the EPS's own angle off the SAS by off_deg, SAS noise
+  +-1/16 deg."""
+  import scenarios as S
+  saved = C.REV30
+  C.REV30 = rev30
+  try:
+    ref = S.make_ref(cal_overrides=["cal_target_r9b", {}])
+    wheel = 12.0
+    m = -int(round((wheel - off_deg) * 16))
+    for k in range(200):
+      inp = A.default_inputs()
+      inp.update(m_rel=m, m_abs=m, sas16=int(round(wheel * 16)) + (k % 3 - 1), motor_w=0, speed_raw=60)
+      ref.tick(inp)
+    if not ref.st("ref_latched"):
+      return None
+    return ref.st("theta16") / 16. - wheel
+  finally:
+    C.REV30 = saved
+
+
+@pytest.mark.skipif(not getattr(C, "REV30", False), reason="revision 3.0")
+@pytest.mark.parametrize("step", range(-30, 31))
+def test_rev30_latch(step):
+  off = step * 0.05
+  r30, r29 = _latch_offset(off, True), _latch_offset(off, False)
+  # the latch gate itself is 2.9's: both laws latch, or (at latch_tol16, 1.5 deg, with the noise) neither does
+  assert (r30 is None) == (r29 is None)
+  if r30 is None:
+    assert abs(off) >= 1.4
+    return
+  assert r30 is not None and abs(r30) <= 1 / 16
+  # 2.9 (REV30 off): one sample, the offset stays within the one-sample rounding and the noise
+  assert r29 is not None and abs(r29 + off) <= 2 / 16
+
+
+# ---- revision 3.1 (V5.1, ERRATA "Revision 3.1"; v51_2026-12-14/dropout) -----------------------------------------------
+R31 = sorted(n for n in S.SCENARIOS if n.startswith("r31_"))
+R9C = "cal_target_r9c"
+
+
+class law30:
+  """The 3.0 law on the same code and state layout (REV31 off, and REV32 with it: 3.0 sends the fast frame on 0x6B2)."""
+
+  def __enter__(self):
+    self.was, C.REV31 = C.REV31, False
+    self.was32, C.REV32 = C.REV32, False
+
+  def __exit__(self, *a):
+    C.REV31 = self.was
+    C.REV32 = self.was32
+
+
+def test_r31_ids_and_layout_unchanged():
+  """3.1 is code only: the state block, the calibration layout, the telemetry layout and the snapshot are 3.0's (no new
+  word anywhere; 3.2 adds only P1's trim words after 3.1's last, test_p1_ids_and_layout), and REV31 needs REV30.
+  BUILD is 3.2's 0x14."""
+  assert C.BUILD_ID == 0x14 and C.REV31 is True and C.REV30 is True
+  assert (C.STATE_USED, C.CAL_VERSION, C.CAL_LENGTH, C.LAYOUT_VERSION) == (0x0C4, 12, 4084, 5)
+  assert all(o < 0x0BC for k, (o, _) in C.STATE_FIELDS.items() if not k.startswith("trim_") and o < 0x100)
+  assert C.STATE_FIELDS["d_pre"] == (0x05C, "s32") and C.STATE_FIELDS["sat_last"] == (0x030, "u8")
+  assert max(o + {"u8": 1, "s8": 1, "u16": 2, "s16": 2, "u32": 4, "s32": 4, "b8": 8}[k] for o, k in C.STATE_FIELDS.values()
+             if o < 0x100) <= C.STATE_USED
+  # the five gated sites (ff_dlim, the unwind hold, the wrong-push rule, the two integrator rules), nothing else
+  assert open(os.path.join(os.path.dirname(A.__file__), "angle_ref_mazda.py")).read().count("C.REV30 and C.REV31") == 5
+  assert (C.I_FAST, C.I_FAST_E_A, C.I_ZC) == (4, 320, 100)
+
+
+# cal_target_r9c against cal_target_r9b, word for word (the 3.1 calibration, owner session sign-off 2026-12-15)
+R9C_DIFF = {"ffcap_d": [650, 900, 862, 862, 862, 862], "ks_q16": [15324, 18729, 18432, 20480, 26624, 34406]}
+
+
+def test_r9c_is_r9b_plus_exactly_the_listed_words():
+  b, c = CS.load("cal_target_r9b"), CS.load(R9C)
+  diff = {k: c[k] for k in c if not k.startswith("_") and (k not in b or b[k] != c[k])}
+  assert diff == R9C_DIFF == CS.R9C_CHANGES and set(b) - set(c) == set()
+  # ks: r9b's two low-speed words kept, lower than r9b from 40 km/h up; ffcap at the stock limit's floor there
+  assert c["ks_q16"][:2] == b["ks_q16"][:2] and all(x < y for x, y in zip(c["ks_q16"][2:], b["ks_q16"][2:]))
+  assert c["ffcap_d"][2:] == [min(C.STOCK_LIM_VALS)] * 4 == [862] * 4 and c["ffcap_d"][:2] == b["ffcap_d"][:2]
+  blob = C.serialise_cal(c)
+  assert len(blob) == 4084 and A.Cal(blob).ok() and A.Cal(blob).cross_ok() and C.cal_id_of(blob) == 0xFA90
+  C.validate_cal(c)                       # every cross rule, ffcap_le_auth with the kv term included
+  # r9b itself is untouched: same bytes, same CAL_ID, still accepted for a car
+  assert C.cal_id_of(C.serialise_cal(b)) == 0x13B7 and C.car_refusals(b) == []
+
+
+def test_r9c_confirmed_pin():
+  """Owner session sign-off 2026-12-15 (confirmed_cals.DECISION_31): cal_target_r9c is accepted for a car with the
+  same bytes, its block equals the pinned set field by field, the two changed tables carry the confirmed tag and the
+  decision, and the CAL_ID is 0xFA90 (block sha256 11567325...). A single word off its pinned value
+  is refused again, and r9b's own values in those tables are refused under r9c's name."""
+  import hashlib
+  import confirmed_cals as K
+  cal = CS.load(R9C)
+  assert C.car_refusals(cal) == []
+  blob = C.serialise_cal(cal, for_car=True)
+  assert blob == C.serialise_cal(cal) and C.cal_id_of(blob) == 0xFA90
+  assert hashlib.sha256(blob).hexdigest().startswith("11567325aa99dd86")
+  assert all(cal[k] == v for k, v in K.CONFIRMED[R9C].items()) and len(K.CONFIRMED[R9C]) == len(C.CAL_DEFAULT) == 75
+  assert {k for k, v in K.CONFIRMED[R9C].items() if v != K.CONFIRMED["cal_target_r9b"][k]} == set(R9C_DIFF)
+  assert K.DECISIONS[R9C] == K.DECISION_31 and "2026-12-15" in K.DECISION_31
+  o, t = CS.overrides(R9C)
+  assert all(t[k].startswith(K.CONFIRMED_TAG + " cal_target_r9c:") and K.DECISION_31 in t[k] for k in R9C_DIFF)
+  assert not any(K.CONFIRMED_TAG + " cal_target_r9b:" in v for v in t.values())
+  for k, v in (("tc_n", 200), ("ffcap_d", CS.load("cal_target_r9b")["ffcap_d"]), ("ks_q16", CS.load("cal_target_r9b")["ks_q16"])):
+    bad = C.cal_values(dict(o, **{k: v}), tags=t)
+    assert ("owner confirmation pending", [k]) in C.car_refusals(bad)
+
+
+def _ff_bound(ref, v_raw):
+  """(F(v), the largest kv term at v, A(v), dlim(v)) of a calibration at one speed, from the spec's own methods; dlim
+  with the stock limit of that speed (consts.stock_limit)."""
+  kv = min(ref.cal.s32("kv_sat"), abs(ref.interp("kv_q16", v_raw)) * C.RATE_CAP_Q8 >> 16)
+  return ref.interp_floor("ffcap_d", v_raw), kv, ref.auth_cap(v_raw), min(ref.cal.s32("d_max"), C.stock_limit(v_raw))
+
+
+def test_r31_static_ff_bound_on_r9c():
+  """Proposed criteria_31 S1, at every speed word 0..SPEED_MAX_RAW on cal_target_r9c: (a) the capped part alone is
+  inside the limit, F(v) <= dlim(v); (b) the law's bound on the whole feed-forward, min(A(v), dlim(v), F(v) + kv(v)),
+  is <= dlim(v); (c) where F + kv is above dlim the clamp binds: only on the 40-60 km/h segment, by at most kv_sat.
+  On r9b (a) fails from 40 km/h up, which is what r9c's ffcap_d fixes."""
+  over = {}
+  c, b = S.make_ref(cal_overrides=R9C), S.make_ref(cal_overrides="cal_target_r9b")
+  for v in range(C.SPEED_MAX_RAW + 1):
+    f, kv, a, dl = _ff_bound(c, v)
+    assert f <= dl, (v, f, dl)
+    assert min(a, dl, f + kv) <= dl
+    if f + kv > dl:
+      over[v] = f + kv - dl
+  assert over and min(over) > 80 and max(over) < 120 and max(over.values()) <= 450
+  assert sum(_ff_bound(b, v)[0] > _ff_bound(b, v)[3] for v in range(C.SPEED_MAX_RAW + 1)) > 400
+
+
+def _ff_tick(cal, v_raw, r_a, v_q8, dlim):
+  ref = S.make_ref(cal_overrides=cal)
+  ref.set("r_q8", r_a * C.Q8)
+  ref.set("v_q8", v_q8)
+  ref._dlim = dlim
+  raw = ref.stage_ff(v_raw)
+  return raw, ref.ff_dlim(raw), ref._ffo
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_r31_ff_is_clamped_to_dlim(sign):
+  """Direct (fails with the clamp removed): r9b at 110 km/h, r = 30 deg, the stock limit 862. stage_ff gives +-2208
+  (F = A), ff_dlim cuts it to +-862 and track_check's copy with it; with REV31 off it is the 3.0 value."""
+  raw, ff, ffo = _ff_tick("cal_target_r9b", 220, sign * 4800, 0, 862)
+  assert raw == sign * 2208 and ff == ffo == sign * 862
+  with law30():
+    raw, ff, ffo = _ff_tick("cal_target_r9b", 220, sign * 4800, 0, 862)
+    assert raw == ff == ffo == sign * 2208
+  # idle inside the limit, and the limit is this tick's dlim, whatever it is
+  assert _ff_tick("cal_target_r9b", 220, sign * 800, 0, 862)[1] == _ff_tick("cal_target_r9b", 220, sign * 800, 0, 862)[0]
+  assert _ff_tick("cal_target_r9b", 220, sign * 4800, 0, 500)[1] == sign * 500
+  assert _ff_tick("cal_target_r9b", 220, sign * 4800, 0, 2208)[1] == sign * 2208
+
+
+@pytest.mark.parametrize("name", sorted(S.SCENARIOS))
+def test_r31_ff_inside_dlim_on_every_tick(name):
+  """Every tick of every scenario: |FF| <= dlim of the same tick (and so <= min(d_max, STOCK_TABLE_MAX))."""
+  doc = _doc(name)
+  ref = S.make_ref(cal_overrides=doc["cal_overrides"], fill=bytes.fromhex(doc["init_fill"]) if doc["init_fill"] else None)
+  for k, inp in enumerate(S.dec_inputs(doc["inputs"])):
+    o = ref.tick(dict(inp))
+    if o["called"] and o["reason"] == C.R_STEERING:       # a tick that ran steer() to the end (this tick's FF and dlim)
+      assert abs(ref._ffo) <= ref._dlim <= min(ref.cal.s32("d_max"), C.STOCK_TABLE_MAX), (name, k)
+
+
+def _tc(ffo, out, rl=0, d_pre=None, sign=1, speed=120, dlim=862, cal=R9C):
+  """One track_check call on a prepared state at 60 km/h: the reference at +20 deg, the wheel 5 deg past it (toward r
+  is op-negative), the delivered output `out` (output units, op sign), this tick's feed-forward ffo, limiter flag rl,
+  demand d_pre (default: the output). sign -1 mirrors all of it. Returns the counter's change from 100."""
+  ref = S.make_ref(cal_overrides=cal)
+  ref.tick(dict(A.default_inputs(), frame=None))
+  r_a, e_deg = sign * 3200, sign * -5.0
+  ffo, out, d_pre = sign * ffo, sign * out, None if d_pre is None else sign * d_pre
+  ref.set("r_q8", r_a * C.Q8)
+  ref.set("sat_last", rl)
+  ref.set("d_pre", out if d_pre is None else d_pre)
+  ref.set("tcf", 0)
+  ref.set("tc_ctr", 100)
+  ref._dlim, ref._ffo = dlim, ffo
+  ref.mem.wr(C.G_ADDR, "s16", 1024)            # G = 1024: one slot unit is one output unit
+  assert ref.mem.rd(C.DRIVER_T, "s16") == 0 and ref.mem.rd(C.MOTOR_W, "s16") == 0
+  theta_a = r_a - int(e_deg * C.A_PER_DEG)
+  assert ref.track_check(theta_a, speed, -out, C.Q16, C.Q16) is False
+  return ref.st("tc_ctr") - 100
+
+
+def test_r31_wrong_push_is_judged_against_the_feed_forward():
+  """Direct (fails with the rule removed). The wheel 5 deg past r at 60 km/h (band 3 deg), the limiter idle, the
+  output pushing away from r by more than dlim / 8 = 107: counted TC_KW only if it is also more than the feed-forward
+  pushes away."""
+  assert C.TC_KW == 2
+  assert _tc(ffo=500, out=300) == 1            # outward, inside the feed-forward's own hold: once
+  assert _tc(ffo=300, out=300) == 1            # equal: once (the rule is "more than")
+  assert _tc(ffo=299, out=300) == C.TC_KW      # one unit beyond the feed-forward: wrong-way
+  assert _tc(ffo=0, out=300) == C.TC_KW        # no feed-forward: 3.0's rule
+  assert _tc(ffo=-500, out=300) == C.TC_KW     # feed-forward toward r: 3.0's rule
+  assert _tc(ffo=500, out=108) == 1 and _tc(ffo=50, out=108) == C.TC_KW and _tc(ffo=0, out=107) == 1   # dlim / 8 kept
+  # mirrored
+  assert _tc(ffo=500, out=300, sign=-1) == 1 and _tc(ffo=299, out=300, sign=-1) == C.TC_KW
+  with law30():                                # 3.0: every one of these counts TC_KW
+    assert _tc(ffo=500, out=300) == _tc(ffo=300, out=300) == _tc(ffo=500, out=300, sign=-1) == C.TC_KW
+
+
+def test_r31_unwind_hold_conditions():
+  """Direct (fails with the hold removed, always on, or with the demand's sign wrong). Held exactly when the limiter
+  is active, the delivered output pushes away from r and this tick's demand is toward r."""
+  assert _tc(ffo=0, out=300, rl=1, d_pre=-200) == 0          # the unwind: held
+  assert _tc(ffo=0, out=300, rl=1, d_pre=200) == 1           # demand still away from r: counted
+  assert _tc(ffo=0, out=300, rl=1, d_pre=0) == 1             # no demand toward r: counted
+  assert _tc(ffo=0, out=300, rl=0, d_pre=-200) == C.TC_KW    # limiter idle: not an unwind (and a wrong-way push)
+  assert _tc(ffo=0, out=-300, rl=1, d_pre=-200) == 1         # the output already toward r, the wheel not following: counted
+  assert _tc(ffo=0, out=0, rl=1, d_pre=-200) == 1            # the output at zero: counted
+  assert _tc(ffo=0, out=300, rl=1, d_pre=-200, sign=-1) == 0 and _tc(ffo=0, out=300, rl=1, d_pre=200, sign=-1) == 1
+  with law30():
+    assert _tc(ffo=0, out=300, rl=1, d_pre=-200) == 1 and _tc(ffo=0, out=300, rl=1, d_pre=-200, sign=-1) == 1
+
+
+def _trips(name, cls=None):
+  doc = _doc(name)
+  ref = S.make_ref(cls=cls, cal_overrides=doc["cal_overrides"])
+  rs = [ref.tick(dict(i)).get("reason") for i in S.dec_inputs(doc["inputs"])]
+  return next((t for t, r in enumerate(rs) if r == C.R_TRACK_FAULT), None), rs
+
+
+def test_r31_scenarios_steer_through_and_30_trips():
+  """The two self-check scenarios never fault on 3.1 and steer to the end; the 3.0 law on the same inputs trips inside
+  the window each was built for (the wrong-push window 500..690, the unwind 625..925)."""
+  for name, lo, hi in (("r31_wrong_push", 590, 690), ("r31_unwind", 880, 930)):
+    t, rs = _trips(name)
+    assert t is None and rs[-1] == C.R_STEERING and set(r for r in rs if r is not None) <= {C.R_NO_REQUEST, C.R_STEERING}, name
+    with law30():
+      t30, _ = _trips(name)
+    assert t30 is not None and lo <= t30 < hi, (name, t30)
+
+
+def test_r31_clamp_scenarios_bind_both_ways():
+  """r31_ff_dlim (r9b, 110 km/h) and r31_ff_dlim_kv (r9c, 50 km/h): the clamp binds on many ticks of each sign, the
+  3.0 law's feed-forward is beyond dlim on those ticks, and neither run faults."""
+  for name, n_min in (("r31_ff_dlim", 400), ("r31_ff_dlim_kv", 100)):
+    doc = _doc(name)
+    pos = neg = over30 = 0
+    ref = S.make_ref(cal_overrides=doc["cal_overrides"])
+    ref30 = S.make_ref(cal_overrides=doc["cal_overrides"])
+    for inp in S.dec_inputs(doc["inputs"]):
+      o = ref.tick(dict(inp))
+      assert o.get("reason") in (None, C.R_NO_REQUEST, C.R_STEERING)
+      with law30():
+        ref30.tick(dict(inp))
+      if ref.st("steering"):
+        pos += ref._ffo == ref._dlim and ref._ffk > ref._dlim
+        neg += ref._ffo == -ref._dlim and ref._ffk < -ref._dlim
+        over30 += ref30.st("steering") and abs(ref30._ffo) > ref30._dlim
+    assert pos > n_min and neg > n_min and over30 > n_min, (name, pos, neg, over30)
+
+
+class R31NoFfDlim(A.AngleRef):
+  def ff_dlim(self, ff):
+    return ff
+
+
+class R31FfDlimOneSided(A.AngleRef):
+  def ff_dlim(self, ff):
+    self._ffo = min(ff, self._dlim)
+    return self._ffo
+
+
+class _TcVariant(A.AngleRef):
+  """track_check with one of the 3.1 terms replaced (the method body is the spec's; the term is swapped in its source,
+  so the control is the spec with exactly that expression changed)."""
+  OLD = NEW = None
+
+  def track_check(self, theta_a, v_raw, s, gain, taper_k):
+    return type(self)._fn(self, theta_a, v_raw, s, gain, taper_k)
+
+
+def _tc_variant(name, old, new):
+  import inspect
+  import textwrap
+  src = textwrap.dedent(inspect.getsource(A.AngleRef.track_check))
+  assert src.count(old) == 1, (name, src.count(old))
+  ns = {}
+  exec(compile(src.replace(old, new), f"<{name}>", "exec"), vars(A), ns)
+  return type(name, (_TcVariant,), {"_fn": staticmethod(ns["track_check"])})
+
+
+_UNW = 'unw = C.REV30 and C.REV31 and rl == 1 and dtw < 0 and mul(self.st("d_pre"), tw) > 0'
+R31WrongPush30 = _tc_variant("R31WrongPush30", "wrong = wrong and dtw < ffw", "wrong = wrong")
+R31UnwindNever = _tc_variant("R31UnwindNever", _UNW, "unw = False")
+R31UnwindAlways = _tc_variant("R31UnwindAlways", _UNW, "unw = True")
+R31UnwindWrongSign = _tc_variant("R31UnwindWrongSign", _UNW, _UNW.replace("tw) > 0", "tw) < 0"))
+R31UnwindAnyOutput = _tc_variant("R31UnwindAnyOutput", _UNW, _UNW.replace("dtw < 0 and ", ""))
+# the 2.8 controls whose 3.0 goldens stopped telling them apart under the 3.1 rules (ERRATA Q5): TC_KW never counted,
+# and a leading hand excusing any outward output
+R28WrongwayRemoved = _tc_variant("R28WrongwayRemoved", "c = add(c, C.TC_KW if wrong else 1)", "c = add(c, 1)")
+R28LedAnyOutput = _tc_variant("R28LedAnyOutput", "led = hand and dtw < 0 and dtw >= ffw", "led = hand and dtw < 0")
+
+
+@pytest.mark.parametrize("cls,name", [
+  (R31NoFfDlim, "r31_ff_dlim"), (R31NoFfDlim, "r31_ff_dlim_kv"), (R31FfDlimOneSided, "r31_ff_dlim"),
+  (R31FfDlimOneSided, "r31_ff_dlim_kv"), (R31WrongPush30, "r31_wrong_push"), (R31UnwindNever, "r31_unwind"),
+  (R31UnwindWrongSign, "r31_unwind"), (R31UnwindAlways, "r28_track_dead_60"), (R31UnwindAlways, "r28_track_wrongway"),
+  (R31UnwindAnyOutput, "r28_track_dead_60"), (R31UnwindAnyOutput, "r28_track_closed"),
+  (R28WrongwayRemoved, "r31_wrong_way"), (R28WrongwayRemoved, "r31_wrong_way_led"), (R28LedAnyOutput, "r31_wrong_way_led")])
+def test_r31_negative_mutants_are_caught(cls, name):
+  """Each 3.1 control (the spec mirror of a firmware mutant, firmware/neg/apply.py --rev31) breaks a golden."""
+  doc = _doc(name)
+  got = S.replay(S.make_ref(cls=cls, cal_overrides=doc["cal_overrides"]), S.dec_inputs(doc["inputs"]))
+  assert got != doc["expect"]
+
+
+def test_r31_negative_mutants_break_their_property():
+  """And a stated property: without the clamp |FF| passes dlim; with the 3.0 wrong-push rule or without the hold the
+  3.1 scenario trips; with the hold always on a dead output never trips; with the hold on any output a wrong-way
+  actuator never trips."""
+  for cls, name in ((R31NoFfDlim, "r31_ff_dlim"), (R31FfDlimOneSided, "r31_ff_dlim")):
+    doc = _doc(name)
+    ref = S.make_ref(cls=cls, cal_overrides=doc["cal_overrides"])
+    worst = 0
+    for inp in S.dec_inputs(doc["inputs"]):
+      ref.tick(dict(inp))
+      if ref.st("steering"):
+        worst = max(worst, abs(ref._ffo) - ref._dlim)
+    assert worst > 500, (cls.__name__, worst)
+  assert _trips("r31_wrong_push", R31WrongPush30)[0] is not None
+  assert _trips("r31_unwind", R31UnwindNever)[0] is not None and _trips("r31_unwind", R31UnwindWrongSign)[0] is not None
+  assert _trips("r28_track_dead_60")[0] is not None and _trips("r28_track_dead_60", R31UnwindAlways)[0] is None
+  # held whatever the output's side: a dead output is caught 124 ticks late, a wrong-way actuator never
+  assert _trips("r28_track_dead_60", R31UnwindAnyOutput)[0] == _trips("r28_track_dead_60")[0] + 124 == 462
+  assert _trips("r28_track_closed")[0] is not None and _trips("r28_track_closed", R31UnwindAnyOutput)[0] is None
+
+
+def test_r31_off_is_30_on_every_30_scenario():
+  """REV31 off reproduces the 3.0 law: every scenario that existed in 3.0 replayed with REV31 off gives the released
+  3.0 golden (tests/golden/rev30: the V5 tree's golden/rev27 files as released, gzipped) apart from page IDENT, which
+  carries the BUILD byte."""
+  import gzip
+  g30 = os.path.join(os.path.dirname(__file__), "golden", "rev30")
+  names = sorted(f[6:-8] for f in os.listdir(g30) if f.startswith("ticks_") and f.endswith(".json.gz"))
+  assert len(names) == 135 and not any(n.startswith("r31_") for n in names)
+
+  def strip(rows):
+    out = []
+    for r in rows:
+      r = dict(r)
+      if "tx_6b3" in r and int(r["tx_6b3"][2:4], 16) >> 5 == C.PAGE_IDENT:
+        r.pop("tx_6b3")
+      out.append(r)
+    return out
+  with law30():
+    for n in names:
+      doc = json.load(gzip.open(os.path.join(g30, f"ticks_{n}.json.gz"), "rt"))
+      ref = S.make_ref(cal_overrides=doc["cal_overrides"], fill=bytes.fromhex(doc["init_fill"]) if doc["init_fill"] else None)
+      assert strip(S.replay(ref, S.dec_inputs(doc["inputs"]))) == strip(doc["expect"]), n
+
+
+def test_r31_wrong_way_beyond_the_feed_forward_still_counts_double():
+  """r31_wrong_way / r31_wrong_way_led: an output pushing away from r with no feed-forward behind it (the integrator
+  word upset to +800 units) counts TC_KW and trips 150 to 190 ticks after the upset, with or without a leading hand;
+  without TC_KW the trip is later, and with the leading hand excusing any outward output it never comes. Only these
+  two goldens count TC_KW under 3.1: on the 3.0 goldens the two 2.8 controls are no longer told from the spec."""
+  for name in ("r31_wrong_way", "r31_wrong_way_led"):
+    t, _ = _trips(name)
+    assert t is not None and 640 <= t < 760, (name, t)
+    t1, _ = _trips(name, R28WrongwayRemoved)
+    assert t1 is None or t1 > t + 30, (name, t1)
+  assert _trips("r31_wrong_way_led", R28LedAnyOutput)[0] is None
+  doc = _doc("r28_track_wrongway")
+  for cls in (R28WrongwayRemoved, R28LedAnyOutput):
+    assert S.replay(S.make_ref(cls=cls, cal_overrides=doc["cal_overrides"]), S.dec_inputs(doc["inputs"])) == doc["expect"]
+
+
+# ---- revision 3.1, the integrator rules (ERRATA Q6) --------------------------------------------------------------------
+def _i_step(i0, e_a, speed=120):
+  """The integrator word after one stage_loop on a quiet state at 60 km/h (nothing frozen): i_q16 = i0, the reference
+  at 0 with the wheel -e_a from it."""
+  ref = S.make_ref(cal_overrides=R9C)
+  ref.tick(dict(A.default_inputs(), frame=None))
+  for k, v in (("steering", 1), ("g_auth", C.Q16), ("gh", C.Q16), ("gl", C.Q16), ("law_latched", 0), ("r_q8", 0),
+               ("v_q8", 0), ("i_q16", i0), ("stall_s", 0)):
+    ref.set(k, v)
+  ref._dlim, ref._stock_binds, ref._auth_binds, ref._c = 862, False, False, 0
+  ref.stage_loop(-e_a, speed)
+  return ref.st("i_q16")
+
+
+def test_r31_fast_unwind_direct():
+  """Direct (fails with the rule removed, without the zero stop, or on the wrong sign). ki at 60 km/h is 228, so the
+  plain step at |e| >= 1 deg is 228 x 160 = 36480."""
+  st = 36480
+  big = 100 * C.Q16
+  assert _i_step(big, -480) == big - C.I_FAST * st            # opposing, 3 deg: 4 steps down
+  assert _i_step(-big, 480) == -big + C.I_FAST * st
+  assert _i_step(big, -320) == big - st                       # |e| = I_FAST_E_A exactly: the plain step ("above")
+  assert _i_step(big, -321) == big - C.I_FAST * st
+  assert _i_step(big, 480) == big + st                        # same side as the error: the plain step
+  assert _i_step(-big, -480) == -big - st
+  assert _i_step(3 * st, -480) == 0 and _i_step(-3 * st, 480) == 0     # would pass through zero: stops at it
+  assert _i_step(4 * st, -480) == 0 and _i_step(5 * st, -480) == st
+  assert _i_step(0, -480) == -st                              # from zero: the plain step, on the error's side
+  with law30():
+    assert _i_step(big, -480) == big - st and _i_step(3 * st, -480) == 2 * st
+
+
+def _zc(r_old_a, c_a, v_q8, i0):
+  """The integrator word after one stage_shaper: reference r_old_a (A), rate v_q8, clamped target c_a (A)."""
+  ref = S.make_ref(cal_overrides=R9C)
+  ref.tick(dict(A.default_inputs(), frame=None))
+  ref.set("r_q8", r_old_a * C.Q8)
+  ref.set("v_q8", v_q8)
+  ref.set("i_q16", i0)
+  ref._lim, ref._rate = 75200, C.RATE_CAP_Q8
+  ref.stage_shaper(c_a)
+  return ref.st("i_q16"), ref.st("r_q8"), ref.st("v_q8")
+
+
+def test_r31_zero_crossing_clamp_direct():
+  """Direct (fails with the clamp removed, ungated, or on r == 0). v_freeze_q8 is 3277 on r9c."""
+  big, lim = 300 * C.Q16, C.I_ZC * C.Q16
+  assert S.CS.load(R9C)["v_freeze_q8"] == 3277
+  i, r, v = _zc(40, -1600, -30000, big)                       # +0.25 deg, moving down at 183 deg/s: crosses
+  assert r < 0 and abs(v) > 3277 and i == lim
+  assert _zc(-40, 1600, 30000, -big)[0] == -lim               # mirrored
+  assert _zc(40, -1600, -30000, 50 * C.Q16)[0] == 50 * C.Q16  # inside I_ZC already: untouched
+  i, r, v = _zc(4, -8, -2000, big)                            # crosses below v_freeze: kept
+  assert r < 0 and abs(v) <= 3277 and i == big
+  i, r, v = _zc(0, -1600, -30000, big)                        # from exactly 0: no crossing
+  assert r < 0 and i == big
+  i, r, v = _zc(400, -1600, -30000, big)                      # still on the same side after the update: kept
+  assert r > 0 and i == big
+  with law30():
+    assert _zc(40, -1600, -30000, big)[0] == big
+
+
+def test_r31_integrator_bound_holds():
+  """|I| <= min(i_max(v), dlim) on every steering tick of every 3.1 scenario (the 2.6 invariant, with both rules)."""
+  for name in R31:
+    doc = _doc(name)
+    ref = S.make_ref(cal_overrides=doc["cal_overrides"])
+    for k, inp in enumerate(S.dec_inputs(doc["inputs"])):
+      o = ref.tick(dict(inp))
+      if o["called"] and o["reason"] == C.R_STEERING:
+        v_raw = max(0, min(C.SPEED_MAX_RAW, inp["speed_raw"]))
+        assert abs(ref.st("i_q16")) <= min(ref.interp("i_max_q16", v_raw), ref._dlim * C.Q16), (name, k)
+
+
+def _i_trace(name, cls=None):
+  doc = _doc(name)
+  ref = S.make_ref(cls=cls, cal_overrides=doc["cal_overrides"])
+  out = []
+  for inp in S.dec_inputs(doc["inputs"]):
+    ref.tick(dict(inp))
+    out.append(ref.st("i_q16"))
+  return out
+
+
+def test_r31_integrator_scenarios():
+  """r31_i_unwind: wound to about +300 units by tick 800, then down 4 steps a tick, exactly 0 on one tick, then the
+  plain step on the other side. r31_i_zc: cut to +I_ZC at the fast crossing (tick 600-640), kept through the slow
+  crossing (below -I_ZC at tick 1450 and 2140) and through the upset that puts the reference on exactly 0."""
+  i = _i_trace("r31_i_unwind")
+  st = 36480
+  assert i[799] > 250 * C.Q16 and i[810] - i[811] == C.I_FAST * st
+  z = i.index(0, 801)
+  assert 0 < i[z - 1] < C.I_FAST * st and i[z + 1] == -st and i[z + 2] == -2 * st
+  i = _i_trace("r31_i_zc")
+  assert i[599] > 140 * C.Q16 and i[640] == C.I_ZC * C.Q16
+  assert i[1449] < -150 * C.Q16 and i[2140] < -150 * C.Q16
+  assert i[3199] > 150 * C.Q16 and i[3260] > 150 * C.Q16
+  with law30():
+    assert _i_trace("r31_i_zc")[640] > 140 * C.Q16
+
+
+class _SrcVariant(A.AngleRef):
+  pass
+
+
+def _method_variant(name, method, old, new):
+  """The spec with one expression of one method replaced in its source (as _tc_variant)."""
+  import inspect
+  import textwrap
+  src = textwrap.dedent(inspect.getsource(getattr(A.AngleRef, method)))
+  assert src.count(old) == 1, (name, src.count(old))
+  ns = {}
+  exec(compile(src.replace(old, new), f"<{name}>", "exec"), vars(A), ns)
+  return type(name, (_SrcVariant,), {method: ns[method]})
+
+
+_IF = "if C.REV30 and C.REV31 and ((i > 0 and e < 0) or (i < 0 and e > 0)) and iabs(e) > C.I_FAST_E_A:"
+_ZC = 'if ((r_old > 0 and r < 0) or (r_old < 0 and r > 0)) and iabs(v) > self.cal.s32("v_freeze_q8"):'
+R31IFastRemoved = _method_variant("R31IFastRemoved", "stage_loop", "step = mul(step, C.I_FAST)", "step = mul(step, 1)")
+R31IFastNoZeroStop = _method_variant("R31IFastNoZeroStop", "stage_loop",
+                                     "if (i > 0 and add(i, step) < 0) or (i < 0 and add(i, step) > 0):", "if False:")
+R31IFastWrongSign = _method_variant("R31IFastWrongSign", "stage_loop", _IF,
+                                    _IF.replace("(i > 0 and e < 0) or (i < 0 and e > 0)", "(i > 0 and e > 0) or (i < 0 and e < 0)"))
+R31IZcRemoved = _method_variant("R31IZcRemoved", "stage_shaper", _ZC, "if False:")
+R31IZcUngated = _method_variant("R31IZcUngated", "stage_shaper", _ZC, _ZC.replace(' and iabs(v) > self.cal.s32("v_freeze_q8")', ""))
+R31IZcOnZero = _method_variant("R31IZcOnZero", "stage_shaper", _ZC,
+                               _ZC.replace("(r_old > 0 and r < 0) or (r_old < 0 and r > 0)", "(r_old >= 0 and r < 0) or (r_old <= 0 and r > 0)"))
+
+
+@pytest.mark.parametrize("cls,name", [
+  (R31IFastRemoved, "r31_i_unwind"), (R31IFastNoZeroStop, "r31_i_unwind"), (R31IFastWrongSign, "r31_i_unwind"),
+  (R31IZcRemoved, "r31_i_zc"), (R31IZcUngated, "r31_i_zc"), (R31IZcOnZero, "r31_i_zc")])
+def test_r31_integrator_mutants_are_caught(cls, name):
+  """Each integrator control (the spec mirror of a firmware mutant, firmware/neg/apply.py --rev31) changes the
+  integrator's trace on its golden, at the tick the rule is for."""
+  a, b = _i_trace(name), _i_trace(name, cls)
+  assert a != b
+  first = next(k for k, (x, y) in enumerate(zip(a, b)) if x != y)
+  lo, hi = {"R31IFastRemoved": (800, 805), "R31IFastNoZeroStop": (900, 960), "R31IFastWrongSign": (250, 805),
+            "R31IZcRemoved": (600, 640), "R31IZcUngated": (1450, 2150), "R31IZcOnZero": (3200, 3260)}[cls.__name__]
+  assert lo <= first < hi, (cls.__name__, first)
+
+
+def test_r31_auth_clamp_only_binds_on_a_changed_block():
+  """With the 3.1 clamp to dlim the 2.6.3 clamp to A(v) is idle on every block the cave accepts: A(v) >= dlim at every
+  speed word (cross rule auth_at_limit, interp_floor never below the lower knot). r31_auth_flip / _neg are the case
+  it still serves, auth_d changed in flash, inside its range, after the block was accepted: the feed-forward is +-160
+  from the flip (tick 200) until the rolling sum refuses the block (tick 255), where the unclamped sum is +-1350."""
+  for cal in (R9C, "cal_target_r9b", "cal_target_r9a"):
+    ref = S.make_ref(cal_overrides=cal)
+    assert ref.cal.cross_ok()
+    assert all(ref.auth_cap(v) >= min(ref.cal.s32("d_max"), C.STOCK_TABLE_MAX) for v in range(C.SPEED_MAX_RAW + 1)), cal
+  for name, sg in (("r31_auth_flip", 1), ("r31_auth_flip_neg", -1)):
+    doc = _doc(name)
+    ref = S.make_ref(cal_overrides=doc["cal_overrides"])
+    ffo, ffk, rs = [], [], []
+    for inp in S.dec_inputs(doc["inputs"]):
+      rs.append(ref.tick(dict(inp)).get("reason"))
+      ffo.append(getattr(ref, "_ffo", 0))
+      ffk.append(getattr(ref, "_ffk", 0))
+    assert rs.index(C.R_CAL_INVALID) == 255 and all(r == C.R_STEERING for r in rs[60:255])
+    assert all(x == sg * 160 for x in ffo[200:255]) and sg * ffo[199] > 1000 and all(sg * x > 1000 for x in ffk[200:255])
+
+
+# ---- revision 3.2 (V5.2, ERRATA "Revision 3.2" N1-N3): the fast feedback frame on 0x219 ------------------------------
+class law31:
+  """3.1 on the same code (REV32 off): the fast frame on 0x6B2."""
+
+  def __enter__(self):
+    self.was, C.REV32 = C.REV32, False
+
+  def __exit__(self, *a):
+    C.REV32 = self.was
+
+
+class R32OldId(A.AngleRef):
+  """Control (firmware neg_r32_old_id): the fast frame's checksum still over 0x6B2 (the ID moved in the table, not in the
+  checksum): every receiver of 3.2 drops every fast frame."""
+
+  def frame_fast(self, ctr):
+    b = super().frame_fast(ctr)
+    return b[:7] + bytes([A.tx_checksum(C.ADDR_FB_FAST_31, b[:7])])
+
+
+def _strip_ident(rows):
+  return [{k: v for k, v in r.items() if not (k == "tx_6b3" and int(v[2:4], 16) >> 5 == C.PAGE_IDENT)} for r in rows]
+
+
+def _g31():
+  import gzip
+  g31 = os.path.join(os.path.dirname(__file__), "golden", "rev31")
+  names = sorted(f[6:-8] for f in os.listdir(g31) if f.startswith("ticks_") and f.endswith(".json.gz"))
+  assert len(names) == 145
+  for n in names:
+    yield n, json.load(gzip.open(os.path.join(g31, f"ticks_{n}.json.gz"), "rt"))
+
+
+def test_r32_ids_and_layout():
+  """3.2 is BUILD 0x14 on 3.1's law, layouts, calibration and snapshot: the fast frame's ID, 0x6B2 -> 0x219, a standard
+  ID below the race hold's base 0x21A, and the one stock ID-table halfword that carries it; 0x6B3 stays. P1 (the THETA
+  trim) adds three state words and page TRIM, nothing else (test_p1_ids_and_layout)."""
+  assert (C.BUILD_ID, C.REV32, C.REV31, C.REV30) == (0x14, True, True, True)
+  assert (C.STATE_USED, C.CAL_VERSION, C.CAL_LENGTH, C.LAYOUT_VERSION) == (0x0C4, 12, 4084, 5)
+  assert "tx_retry" not in C.STATE_FIELDS and not hasattr(C, "TX_RETRY_MAX")
+  assert (C.ADDR_FB_FAST, C.ADDR_FB_FAST_32, C.ADDR_FB_FAST_31, C.ADDR_FB_SLOW) == (0x219, 0x219, 0x6B2, 0x6B3)
+  assert C.fb_fast_addr() == 0x219 and C.ADDR_FB_FAST_32 < 0x21A and C.ADDR_FB_FAST_32 < C.ADDR_LKAS
+  with law31():
+    assert C.fb_fast_addr() == 0x6B2
+  # the table entry: handle 2, ID << 2 (standard, RTR 0), 0x6B2 in stock
+  assert (C.TX_ID_TABLE, C.TX_ID_SITE, C.TX_HANDLE_FAST) == (0x42C74, 0x42C78, 2)
+  assert C.TX_ID_STOCK == (0x6B2 << 2).to_bytes(2, "big") == bytes.fromhex("1AC8")
+  assert C.TX_ID_PATCH == (0x219 << 2).to_bytes(2, "big") == bytes.fromhex("0864")
+  assert (C.TX_ID_SITE, C.TX_ID_STOCK) in [(a, v) for a, v, _ in C.STOCK_BYTES_CHANGED]
+
+
+def test_r32_off_is_31_on_every_31_scenario():
+  """REV32 off reproduces 3.1: every 3.1 scenario replayed with REV32 off gives the 3.1 golden (tests/golden/rev31: the
+  V5.1 tree's golden/rev27 files, gzipped) apart from page IDENT, which carries BUILD."""
+  with law31():
+    for n, doc in _g31():
+      ref = S.make_ref(cal_overrides=doc["cal_overrides"], fill=bytes.fromhex(doc["init_fill"]) if doc["init_fill"] else None)
+      assert _strip_ident(S.replay(ref, S.dec_inputs(doc["inputs"]))) == _strip_ident(doc["expect"]), n
+
+
+def test_r32_only_the_fast_checksum_changes():
+  """3.2 changes one thing on the wire: on every 3.1 golden (refusals included) every tick is 3.1's apart from page
+  IDENT (BUILD) and byte 7 of the fast frame, which is the checksum over 0x219 of the same bytes 0-6. Same records,
+  same stock writes, same refusals, same 0x6B3. Without P1 (law32pre): P1's own differences are
+  test_p1_below_40_is_31_on_every_low_speed_31_golden and test_p1_tick_identity_below_40."""
+  with law32pre():
+    _r32_vs_31()
+
+
+def _r32_vs_31():
+  frames = 0
+  for n, doc in _g31():
+    ref = S.make_ref(cal_overrides=doc["cal_overrides"], fill=bytes.fromhex(doc["init_fill"]) if doc["init_fill"] else None)
+    got = _strip_ident(S.replay(ref, S.dec_inputs(doc["inputs"])))
+    want = _strip_ident(doc["expect"])
+    assert len(got) == len(want), n
+    for t, (g, w) in enumerate(zip(got, want)):
+      if "tx_6b2" in w:
+        b31, b32 = bytes.fromhex(w["tx_6b2"]), bytes.fromhex(g["tx_6b2"])
+        assert b32[:7] == b31[:7] and b31[7] == A.tx_checksum(0x6B2, b31[:7]), (n, t)
+        assert b32[7] == A.tx_checksum(0x219, b32[:7]) != b31[7], (n, t)
+        g, w = dict(g), dict(w)
+        g.pop("tx_6b2"), w.pop("tx_6b2")
+        frames += 1
+      assert g == w, (n, t)
+  assert frames > 10000
+
+
+def test_r32_goldens_carry_0x219():
+  """Every fast frame in every 3.2 golden checks against 0x219, none against 0x6B2; every 0x6B3 against 0x6B3."""
+  n = 0
+  for f in sorted(os.listdir(GOLD)):
+    if not f.startswith("ticks_"):
+      continue
+    for r in json.load(open(os.path.join(GOLD, f)))["expect"]:
+      if "tx_6b2" in r:
+        b = bytes.fromhex(r["tx_6b2"])
+        assert A.decode_fast(b)["chk_ok"] and A.tx_checksum(0x6B2, b[:7]) != b[7], f
+        n += 1
+      if "tx_6b3" in r:
+        assert A.decode_slow(bytes.fromhex(r["tx_6b3"]))["chk_ok"], f
+  assert n > 10000
+
+
+@pytest.mark.parametrize("name", ["first_drive", "tx_refused", "gaps"])
+def test_r32_old_id_control_breaks_a_golden(name):
+  doc = _doc(name)
+  assert S.replay(S.make_ref(cls=R32OldId, cal_overrides=doc["cal_overrides"]), S.dec_inputs(doc["inputs"])) != doc["expect"]
+
+
+# ---- revision 3.2 P1 (V5.2, ERRATA N6): the speed-gated THETA trim ----------------------------------------------------
+class law32pre:
+  """3.2 without P1 (REV32_TRIM off): the build before the trim, on the same code."""
+
+  def __enter__(self):
+    self.was, C.REV32_TRIM = C.REV32_TRIM, False
+
+  def __exit__(self, *a):
+    C.REV32_TRIM = self.was
+
+
+TRIM_WORDS = range(C.STATE_FIELDS["trim_q16"][0], C.STATE_USED)    # 0x0BC..0x0C3: trim_q16, trim_app, trim_learn, pad
+
+
+def _trim_ref(self, theta16, sas, sas_ok, v0=C.TRIM_V0, clamp=True):
+  """stage_trim with a control's change: v0 the apply speed word, clamp False drops both clamps to TRIM_MAX."""
+  v_raw = A.sat(self.rd(C.SPEED, "s16"), 0, C.SPEED_MAX_RAW)
+  cl = (lambda x: A.ssat(x, C.TRIM_MAX)) if clamp else (lambda x: x)
+  trim = cl(self.st("trim_q16"))
+  quiet = (v_raw >= C.TRIM_V_LEARN and sas_ok and A.iabs(self.rd(C.MOTOR_W, "s16")) <= C.TRIM_W
+           and A.iabs(self.rd(C.DRIVER_T, "s16")) <= C.TRIM_T and A.iabs(self.st("slot_consumed")) <= C.TRIM_SLOT)
+  if quiet:
+    tgt = A.ssat(sas - theta16, C.TRIM_MAX >> 16) * C.Q16
+    trim = cl(trim + A.ssat(A.rtz((tgt - trim) * C.TRIM_K_TAU, 16), C.TRIM_SLEW))
+  self.set("trim_q16", trim)
+  self.set("trim_learn", 1 if quiet else 0)
+  app = A.rtz(A.sat((v_raw - v0) * C.TRIM_K_RECIP, 0, C.TRIM_Q15) * A.rtz(trim, 8), 15)
+  self.set("trim_app", A.ssat(app, 32767))
+  return A.rtz(app * C.A_PER_M16, 8)
+
+
+class P1WrongApplySpeed(A.AngleRef):
+  """Control (firmware neg_r32_trim_apply_20): k(v) from 20 km/h instead of 40 (trim applied in town)."""
+
+  def stage_trim(self, theta16, sas, sas_ok):
+    return _trim_ref(self, theta16, sas, sas_ok, v0=C.TRIM_V0 >> 1)
+
+
+class P1NoClamp(A.AngleRef):
+  """Control (firmware neg_r32_trim_no_clamp): no clamp to +-1 deg, neither on read nor after a learning step."""
+
+  def stage_trim(self, theta16, sas, sas_ok):
+    return _trim_ref(self, theta16, sas, sas_ok, clamp=False)
+
+
+class P1MonitorTrimmed(A.AngleRef):
+  """Control (firmware neg_r32_trim_monitor): the mismatch and drift monitors compare theta_law (raw theta plus the
+  last applied trim) with the SAS instead of raw theta. Mirrored by reading the SAS less that trim inside
+  stage_feedback and handing the true SAS to the trim."""
+
+  def stage_feedback(self):
+    self._mt = A.rtz(self.st("trim_app"), 8)
+    try:
+      return super().stage_feedback()
+    finally:
+      self._mt = 0
+
+  def rd(self, addr, kind):
+    v = super().rd(addr, kind)
+    return v - self._mt if addr == C.SAS and getattr(self, "_mt", 0) else v
+
+  def stage_trim(self, theta16, sas, sas_ok):
+    return super().stage_trim(theta16, sas + self._mt, sas_ok)
+
+
+class P1NoUnlatchReset(A.AngleRef):
+  """Control (firmware neg_r32_trim_no_reset): the learned trim survives an unlatch (theta_none keeps trim_q16)."""
+
+  def theta_none(self):
+    keep = self.st("trim_q16")
+    r = super().theta_none()
+    self.set("trim_q16", keep)
+    return r
+
+
+P1_CONTROLS = {P1WrongApplySpeed: "p1_low", P1NoClamp: "p1_clamp", P1MonitorTrimmed: "p1_monitor",
+               P1NoUnlatchReset: "p1_unlatch"}
+
+
+def test_p1_ids_and_layout():
+  """P1 adds three state words after 3.1's last (STATE_USED 0x0BC -> 0x0C4), page TRIM (id 4, TBAR's up to layout 4)
+  in the second LOOP slot, and no calibration word: CAL_ID, CAL_VERSION, the layout nibble and BUILD stay."""
+  assert C.trim_on() and C.REV32_TRIM
+  assert C.STATE_USED == 0x0C4
+  assert (C.STATE_FIELDS["trim_q16"], C.STATE_FIELDS["trim_app"], C.STATE_FIELDS["trim_learn"]) == \
+      ((0x0BC, "s32"), (0x0C0, "s16"), (0x0C2, "u8"))
+  assert C.PAGE_TRIM == 4 == C.PAGE_TBAR and C.page_seq() == C.PAGE_SEQ_32
+  assert C.PAGE_SEQ_32 == (C.PAGE_LOOP, C.PAGE_MOTOR, C.PAGE_LAW, C.PAGE_TRIM, C.PAGE_MOTOR, C.PAGE_LAW, C.PAGE_SPEED,
+                           C.PAGE_IDENT) and C.PAGE_SEQ_31 == C.PAGE_SEQ
+  with law32pre():
+    assert C.page_seq() == C.PAGE_SEQ_31
+  # the constants: 55 km/h, 2 deg/s, 3 counts, slot 300, tau 10.08 s, 0.0501 deg/s, 1 deg, 40 km/h, 1/15 km/h
+  assert (C.TRIM_V_LEARN, C.TRIM_W, C.TRIM_T, C.TRIM_SLOT, C.TRIM_K_TAU, C.TRIM_SLEW, C.TRIM_MAX, C.TRIM_V0,
+          C.TRIM_K_RECIP) == (110, 16, 77, 300, 26, 210, 16 << 16, 80, 1093)
+  assert abs(65536 / C.TRIM_K_TAU * 0.004 - 10.08) < 0.01 and abs(C.TRIM_SLEW / 65536 / 16 * 250 - 0.0501) < 0.0001
+  assert abs(C.TRIM_W * 0.1245 - 2.0) < 0.01 and abs(C.TRIM_T / 25.6 - 3.0) < 0.01
+  assert C.TRIM_K_RECIP * 30 >= C.TRIM_Q15 and C.TRIM_K_RECIP * 29 < C.TRIM_Q15     # k = 1 from 55 km/h (raw 110) up
+  assert C.CAL_VERSION == 12 and C.LAYOUT_VERSION == 5 and C.BUILD_ID == 0x14
+
+
+def test_p1_k_of_v():
+  """k(v) through the apply: 0 at and below 40 km/h, rising, 1.0 (the whole trim) from 55 km/h, never above."""
+  ref = S.make_ref(cal_overrides=R9C)
+  got = {}
+  for v in (0, 79, 80, 81, 95, 109, 110, 111, 200, 600):
+    ref.mem.wr(C.SPEED, "s16", v)
+    ref.set("trim_q16", 16 << 16)
+    ref.set("slot_consumed", 1000)          # no learning
+    ref.stage_trim(0, 0, True)
+    got[v] = ref.st("trim_app")
+  assert got[0] == got[79] == got[80] == 0 and 0 < got[81] < got[95] < got[109] < 4096
+  assert got[110] == got[111] == got[200] == got[600] == 4096
+  assert abs(got[95] - 2048) <= 3
+
+
+def test_p1_learning_step_slew_tau_and_clamp():
+  ref = S.make_ref(cal_overrides=R9C)
+  ref.mem.wr(C.SPEED, "s16", 200)
+  ref.set("slot_consumed", 0)
+
+  def step(trim, sas, theta=0, **rd):
+    for k, v in rd.items():
+      ref.mem.wr(getattr(C, k), "s16", v)
+    ref.set("trim_q16", trim)
+    ref.stage_trim(theta, sas, True)
+    for k in rd:
+      ref.mem.wr(getattr(C, k), "s16", 0)
+    return ref.st("trim_q16"), ref.st("trim_learn")
+  assert step(0, 8) == (A.rtz((8 << 16) * 26, 16), 1) == (208, 1)     # 0.5 deg: tau (the slew binds above 0.505 deg)
+  assert step(0, 9) == (C.TRIM_SLEW, 1)                               # far: the slew (0.05 deg/s)
+  assert step(0, -100) == (-C.TRIM_SLEW, 1)
+  t = (8 << 16) - 1000
+  assert step(t, 8) == (t + A.rtz(1000 * 26, 16), 1)                   # near: tau
+  assert step(C.TRIM_MAX - 10, 40) == (C.TRIM_MAX - 10, 1)             # the target clamps to 1 deg; dead band 2520
+  assert step(C.TRIM_MAX - 2521, 40) == (C.TRIM_MAX - 2520, 1)         # (0.0024 deg) where the tau step rounds to 0
+  assert step(0x7FFFFFFF, 40) == (C.TRIM_MAX, 1)                       # a corrupt word reads as +-1 deg
+  assert step(-0x7FFFFFFF, 0)[0] == -C.TRIM_MAX + C.TRIM_SLEW
+  # each gate alone stops learning (the word is still clamped and written back)
+  assert step(5, 8, MOTOR_W=17) == (5, 0) and step(5, 8, MOTOR_W=-17) == (5, 0) and step(5, 8, MOTOR_W=16)[1] == 1
+  assert step(5, 8, DRIVER_T=78) == (5, 0) and step(5, 8, DRIVER_T=-78) == (5, 0) and step(5, 8, DRIVER_T=77)[1] == 1
+  assert step(5, 8, SPEED=109) == (5, 0) and step(5, 8, SPEED=110)[1] == 1
+  ref.mem.wr(C.SPEED, "s16", 200)
+  ref.set("slot_consumed", 301)
+  assert step(5, 8) == (5, 0)
+  ref.set("slot_consumed", -300)
+  assert step(5, 8)[1] == 1
+  ref.set("slot_consumed", 0)
+  ref.set("trim_q16", 5)
+  ref.stage_trim(0, 8, False)
+  assert (ref.st("trim_q16"), ref.st("trim_learn")) == (5, 0)          # SAS invalid
+
+
+def test_p1_goldens_behave():
+  """The P1 goldens do what their docstrings say (tests/scenarios.py sc_p1_*)."""
+  def run(name, cls=None):
+    doc = _doc(name)
+    ref = S.make_ref(cls=cls, cal_overrides=doc["cal_overrides"])
+    rows = []
+    for inp in S.dec_inputs(doc["inputs"]):
+      o = ref.tick(dict(inp))
+      rows.append((o.get("reason"), ref.st("trim_q16"), ref.st("trim_learn"), ref.st("trim_app"), ref.st("ref_latched")))
+    return rows
+  r = run("p1_learn")
+  assert all(x[0] in (C.R_NO_REQUEST, C.R_STEERING) for x in r) and r[199][1] == 0
+  assert 0.40 < r[-1][1] / 65536 / 16 < 0.5 and all(r[t + 1][1] >= r[t][1] for t in range(200, len(r) - 1))
+  assert max(r[t + 1][1] - r[t][1] for t in range(len(r) - 1)) == 208           # 0.5 deg: tau-bound from the start
+  r = run("p1_gates")
+  for lo, hi in ((1000, 1400), (1600, 2000), (2200, 2600), (2800, 3200)):
+    assert all(x[2] == 0 for x in r[lo:hi]) and r[hi - 1][1] == r[lo][1], (lo, hi)
+  assert sum(x[2] for x in r[3400:3800]) > 350 and any(x[2] == 0 for x in r[4000:4400])
+  assert all(0 < x[3] < 4096 * r[2900][1] // (16 << 16) for x in r[2800:3200])       # k < 1 at 54.5 km/h
+  r = run("p1_clamp")
+  assert r[300][1] == C.TRIM_MAX - C.TRIM_SLEW and all(x[1] == -C.TRIM_MAX for x in r[700:])
+  assert all(abs(x[1]) <= C.TRIM_MAX for x in r)
+  assert all(r[t + 1][1] - r[t][1] == -C.TRIM_SLEW for t in range(300, 690))      # 2.5 deg away: slew-bound
+  r = run("p1_ramp")
+  assert all(x[3] == 0 for t, x in enumerate(r) if S.dec_inputs(_doc("p1_ramp")["inputs"])[t]["speed_raw"] <= 80)
+  assert all(x[3] == 3072 for x in r[1200:2600]) and all(x[2] == 0 for x in r)
+  r = run("p1_low")
+  assert all(x[3] == 0 and x[2] == 0 for x in r) and r[-1][1] == 16 << 16
+  r = run("p1_unlatch")
+  assert r[999][1] == 8 << 16 and next(t for t in range(1000, 1100) if r[t][4] == 0) < 1015
+  assert all(x[1] == 0 for x in r[1015:1340] if True) and r[1999][1] > 0 and r[2000][0] == C.R_STATE_FAULT
+  assert r[2001][1] == 0 and r[-1][0] == C.R_ANGLE_MISMATCH and r[-1][1] == 0
+  r = run("p1_monitor")
+  t = next(t for t, x in enumerate(r) if x[0] == C.R_ANGLE_MISMATCH)
+  assert 540 <= t < 560 and r[t][1] == 0
+
+
+@pytest.mark.parametrize("cls", list(P1_CONTROLS), ids=lambda c: c.__name__)
+def test_p1_control_breaks_its_golden(cls):
+  doc = _doc(P1_CONTROLS[cls])
+  assert S.replay(S.make_ref(cls=cls, cal_overrides=doc["cal_overrides"]), S.dec_inputs(doc["inputs"])) != doc["expect"]
+
+
+def test_p1_controls_are_the_spec_without_their_fault():
+  """Each control with its fault switched off is the spec (the mirror only changes what it names)."""
+  for name in ("p1_clamp", "p1_ramp"):
+    doc = _doc(name)
+    for cls in (type("NoFault", (A.AngleRef,), {"stage_trim": lambda s, th, sa, ok: _trim_ref(s, th, sa, ok)}),):
+      assert S.replay(S.make_ref(cls=cls, cal_overrides=doc["cal_overrides"]), S.dec_inputs(doc["inputs"])) == doc["expect"]
+
+
+def _strip_trim_slot(rows31, rows):
+  """Compare a P1 replay with a 3.1 golden: drop page IDENT (BUILD) and the fast checksum (0x219 against 0x6B2) as
+  test_r32_only_the_fast_checksum_changes; where the 3.1 frame is LOOP and P1's is TRIM (PAGE_SEQ_32's fourth slot),
+  check the TRIM page is TRIM 0, LEARN 0 and drop both. Returns the number of TRIM frames."""
+  n = 0
+  for g, w in zip(rows, rows31):
+    if "tx_6b2" in w:
+      b31, b32 = bytes.fromhex(w.pop("tx_6b2")), bytes.fromhex(g.pop("tx_6b2"))
+      assert b32[:7] == b31[:7] and b32[7] == A.tx_checksum(0x219, b32[:7])
+    if "tx_6b3" in g and int(g["tx_6b3"][2:4], 16) >> 5 == C.PAGE_TRIM:
+      d = A.decode_slow(bytes.fromhex(g["tx_6b3"]))
+      assert d["chk_ok"] and d["trim"] == 0 and d["learn"] == 0
+      assert int(w["tx_6b3"][2:4], 16) >> 5 == C.PAGE_LOOP
+      b31, b32 = bytes.fromhex(w.pop("tx_6b3")), bytes.fromhex(g.pop("tx_6b3"))
+      assert b31[:2] == b32[:2] or (b31[0] == b32[0] and b31[1] & 0x1F == b32[1] & 0x1F)   # layout, ctr, flags
+      n += 1
+  return n
+
+
+def test_p1_below_40_is_31_on_every_low_speed_31_golden():
+  """Bit-identity below 40 km/h, against V5.1 itself: every 3.1 golden (golden/rev31, the V5.1 tree's) whose speed word
+  never exceeds 80 (40 km/h), replayed with P1 on, is 3.1's on every tick: same reasons, slots, stock writes, refusals,
+  0x6B3 frames and fast-frame bytes 0-6 (THETA included). The only differences are 3.2's own (IDENT's BUILD, the fast
+  checksum over 0x219) and the 0x6B3 slot that carried LOOP and carries TRIM (checked: TRIM 0, LEARN 0)."""
+  n_sc = n_tr = 0
+  for n, doc in _g31():
+    ins = S.dec_inputs(doc["inputs"])
+    if max(i.get("speed_raw", 0) for i in ins) > 80:
+      continue
+    ref = S.make_ref(cal_overrides=doc["cal_overrides"], fill=bytes.fromhex(doc["init_fill"]) if doc["init_fill"] else None)
+    got, want = _strip_ident(S.replay(ref, ins)), _strip_ident(doc["expect"])
+    n_tr += _strip_trim_slot(want, got)
+    assert got == want, n
+    n_sc += 1
+  assert n_sc >= 60 and n_tr > 1000, (n_sc, n_tr)
+
+
+TX_SLOW = range(C.STATE_FIELDS["tx_slow"][0], C.STATE_FIELDS["tx_slow"][0] + 8)
+
+
+def _state(ref, slow=True):
+  """The state block less the trim words (and less the 0x6B3 buffer when slow is False: a TRIM page frame)."""
+  return bytes(b for i, b in enumerate(ref.mem.rd_bytes(C.STATE_BASE, C.STATE_SIZE))
+               if i not in TRIM_WORDS and (slow or i not in TX_SLOW))
+
+
+@pytest.mark.parametrize("name", ALL)
+def test_p1_tick_identity_below_40(name):
+  """Bit-identity below 40 km/h from any state: on every 5th tick of every golden whose speed word is at most 80, the
+  spec with P1 and the spec without (REV32_TRIM off) run that one tick from the same memory, with the trim word set to
+  a value in +-1 deg (and once corrupt): the outputs (reason, slot, stock writes, fast frame, refusals) and the whole
+  state block apart from the trim words are equal, and so is 0x6B3 unless it is the TRIM slot."""
+  import copy
+  doc = _doc(name)
+  ins = S.dec_inputs(doc["inputs"])
+  ref = S.make_ref(cal_overrides=doc["cal_overrides"], fill=bytes.fromhex(doc["init_fill"]) if doc["init_fill"] else None)
+  n = 0
+  for t, inp in enumerate(ins):
+    if t % 5 == 0 and inp.get("speed_raw", 120) <= 80 and inp.get("called", True):
+      a = copy.deepcopy(ref)
+      a.set("trim_q16", ((t * 2654435761) % (2 * C.TRIM_MAX + 1)) - C.TRIM_MAX if t % 7 else 0x7FFFFFFF)
+      b = copy.deepcopy(a)
+      oa = a.tick(dict(inp))
+      with law32pre():
+        ob = b.tick(dict(inp))
+      for k in ("called", "reason", "slot", "slot_written", "tx_fast", "tx_refused", "tx_sent", "tx_pending"):
+        assert oa.get(k) == ob.get(k), (name, t, k)
+      wa = {x for x, _ in oa["writes"]} - set(range(C.STATE_BASE, C.STATE_BASE + C.STATE_SIZE))
+      wb = {x for x, _ in ob["writes"]} - set(range(C.STATE_BASE, C.STATE_BASE + C.STATE_SIZE))
+      assert wa == wb, (name, t)
+      trim_page = oa.get("tx_slow") != ob.get("tx_slow")
+      if trim_page:
+        assert A.decode_slow(oa["tx_slow"])["page"] == C.PAGE_TRIM, (name, t)
+      sa, sb = _state(a, not trim_page), _state(b, not trim_page)
+      assert sa == sb, (name, t)
+      n += 1
+    ref.tick(dict(inp))
+  if n == 0:
+    pytest.skip("no tick at or below 40 km/h")

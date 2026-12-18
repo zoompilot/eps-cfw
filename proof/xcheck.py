@@ -35,6 +35,12 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EA = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import run_to as RT  # noqa: E402
+# revision 3.1: a deadline for each cross-check run (one job, fast or canonical): twice the suite's longest job
+# deadline (a mutant ladder step, 3900 s), x WP8_TIMEOUT_SCALE. A run that passes it is killed and counts as an exit
+# code 124, so the comparison fails and the run is "not evidence"; it cannot hang.
+XCHECK_T = 2 * 3900 * float(os.environ.get("WP8_TIMEOUT_SCALE", "1"))
 FAST_DIR = os.path.join(EA, "emu_fast")
 FAST_FWE = os.path.join(FAST_DIR, "emu")
 # the canonical emulator: the sh2a_emu folder of zoompilot/sh2a-eps-emu at ead92b4 (README); the fast build (emu_fast,
@@ -58,10 +64,9 @@ def _src_list(d, exts=(".py", ".c", ".h", ".sh")):
 
 def identity(canon_fwe):
   """Checks the fast emulator is what it claims to be; returns its identity record (raises SystemExit if not)."""
-  r = subprocess.run([sys.executable, "-I", os.path.join(FAST_DIR, "apply_harness.py"), "--check"],
-                     capture_output=True, text=True)
-  if r.returncode:
-    raise SystemExit("fast emulator: " + (r.stdout + r.stderr).strip())
+  rc, so, se, _ = RT.run_capture([sys.executable, "-I", os.path.join(FAST_DIR, "apply_harness.py"), "--check"], 600)
+  if rc:
+    raise SystemExit("fast emulator: " + (so + se).strip())
   ed = fast_emu_dir()
   lib = os.path.join(ed, "libsh2a.dylib")
   man_p = os.path.join(ed, "libsh2a.build.json")
@@ -229,7 +234,7 @@ def _mask_pairs(b, paths):
 # ---- running ----------------------------------------------------------------------------------------------------------
 def _env(base_env, variant, rec):
   e = dict(base_env)
-  e.pop("SH2A_EMU", None)
+  e["SH2A_EMU"] = CANON_EMU   # the canonical emulator, named (cavemu.py has no default folder since the public cleanup)
   if variant == "fast":
     e["SH2A_EMU"] = rec["emulator_dir"]
   return e
@@ -243,7 +248,9 @@ def _run_loop(job, xd, variant, rec, canon_fwe, base_env):
   if cwd == canon_fwe and variant == "fast":
     cwd = FAST_FWE
   with open(log, "w") as f:
-    rc = subprocess.run(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, env=_env(base_env, variant, rec)).returncode
+    rc, timed_out = RT.run(argv, XCHECK_T, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, env=_env(base_env, variant, rec))
+    if timed_out:
+      f.write(f"\nFAILED(timeout): xcheck {job[0]} ({variant}) no result after {XCHECK_T:.0f} s\n")
   return rc, m, log
 
 
@@ -260,7 +267,7 @@ def _run_neg(job, xd, variant, rec, canon_fwe, base_env, run_neg):
     if os.path.isfile(os.path.join(src, f)):
       shutil.copyfile(os.path.join(src, f), os.path.join(nd, f))
   run_neg(nd, os.path.join(nd, "run.log"), cwd=FAST_FWE if variant == "fast" else canon_fwe,
-          env_=_env(base_env, variant, rec))
+          env_=_env(base_env, variant, rec), timeout=XCHECK_T)
   return nd
 
 

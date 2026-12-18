@@ -41,6 +41,16 @@ with contextlib.redirect_stderr(io.StringIO()):
 import cal_sources as CS  # noqa: E402  (spec30, on sys.path through cavemu)
 C, AR = A21.C, A21.A
 FW_STOCK = os.path.join(S.FW, "results", "p3")
+# revision 3.1: the evaluator's own subprocesses have deadlines too (suite.RT, x WP8_TIMEOUT_SCALE); a run that passes
+# one comes back with exit code 124 and "FAILED(timeout)" in its output, which fails the proof it belongs to
+T_EVAL = 3600 * S.TIMEOUT_SCALE
+
+
+def run_cp(argv, timeout=None, **kw):
+  """subprocess.run(argv, capture_output=True, text=True, **kw) with a deadline."""
+  import types
+  rc, so, se, to = S.RT.run_capture(argv, timeout or T_EVAL, **kw)
+  return types.SimpleNamespace(returncode=rc, stdout=so, stderr=se, timed_out=to)
 STATE6 = {"279": 36.496, "cx5_0": 19.668}
 HARNESS = ("loop.py", "census.py", "unit.py", "ticks.py", "seed_unit.py", "cost.py", "cavemu.py", "analyze21.py",
            "analyze25.py", "gen25.py")
@@ -334,6 +344,18 @@ def NEG_IMAGES():
   """The images P0's identity must refuse: 2.8 the 2.6.4 r8q and the round-4 trial image; 2.9 (criteria_29 U0) the
   2.6.4 r8q and the 2.8 r9b image (cave 26d8044a)."""
   r8q = ("2.6.4_r8q", next(iter(glob.glob(os.path.join(S.BUILDER, "out", "final264_r8q", "TEST-ONLY-NOT-FOR-CAR_*.bin"))), ""))
+  if S.R32:   # criteria_32.md U0: the 3.1 r9c image (cave 1b70b75d) as well
+    return (r8q, ("2.8_r9b", next(iter(glob.glob(os.path.join(S.BUILDER, "out", "final28_r9b", "TEST-ONLY-NOT-FOR-CAR_*.bin"))), "")),
+            ("2.9_r9b", next(iter(glob.glob(os.path.join(S.BUILDER, "out", "final29_r9b", "TEST-ONLY-NOT-FOR-CAR_*.bin"))), "")),
+            ("3.0_r9b", next(iter(glob.glob(os.path.join(S.BUILDER, "out", "final30_r9b", "TEST-ONLY-NOT-FOR-CAR_*.bin"))), "")),
+            ("3.1_r9c", next(iter(glob.glob(os.path.join(S.BUILDER, "out", "final31_r9c", "TEST-ONLY-NOT-FOR-CAR_*.bin"))), "")))
+  if S.R31:   # criteria_31.md U0: the 3.0 r9b image (cave a65aac45), the 2.9 and the 2.8 r9b images
+    return (r8q, ("2.8_r9b", next(iter(glob.glob(os.path.join(S.BUILDER, "out", "final28_r9b", "TEST-ONLY-NOT-FOR-CAR_*.bin"))), "")),
+            ("2.9_r9b", next(iter(glob.glob(os.path.join(S.BUILDER, "out", "final29_r9b", "TEST-ONLY-NOT-FOR-CAR_*.bin"))), "")),
+            ("3.0_r9b", next(iter(glob.glob(os.path.join(S.BUILDER, "out", "final30_r9b", "TEST-ONLY-NOT-FOR-CAR_*.bin"))), "")))
+  if S.R30:   # criteria_30 U0: the 2.9 r9b image (cave f4a8a6fa) and the 2.8 r9b image
+    return (r8q, ("2.8_r9b", next(iter(glob.glob(os.path.join(S.BUILDER, "out", "final28_r9b", "TEST-ONLY-NOT-FOR-CAR_*.bin"))), "")),
+            ("2.9_r9b", next(iter(glob.glob(os.path.join(S.BUILDER, "out", "final29_r9b", "TEST-ONLY-NOT-FOR-CAR_*.bin"))), "")))
   if S.R29:
     return (r8q, ("2.8_r9b", next(iter(glob.glob(os.path.join(S.BUILDER, "out", "final28_r9b", "TEST-ONLY-NOT-FOR-CAR_*.bin"))), "")))
   return (r8q, ("2.8_round4", os.path.join(S.EA, "control", "rev27_trial_2026-12-10", "images", "rev28r4_r9b_TEST_ONLY.bin")))
@@ -591,14 +613,17 @@ def p82(X):
       _m = ilu.module_from_spec(_sp)
       sys.path.insert(0, S.SPEC)
       _sp.loader.exec_module(_m)
-      NC28 = type("NC29", (), dict(EQUIVALENT_28=_m.EQUIVALENT_29, DEVIATIONS_28=_m.DEVIATIONS_29,
-                                   DIRECT_TESTS=_m.DIRECT_TESTS_29))
+      NC28 = (type("NC31", (), dict(EQUIVALENT_28=_m.EQUIVALENT_31, DEVIATIONS_28=_m.DEVIATIONS_31,
+                                    DIRECT_TESTS=_m.DIRECT_TESTS_31)) if S.R31 else
+              type("NC30", (), dict(EQUIVALENT_28=_m.EQUIVALENT_30, DEVIATIONS_28=_m.DEVIATIONS_30,
+                                    DIRECT_TESTS=_m.DIRECT_TESTS_30)) if S.R30 else
+              type("NC29", (), dict(EQUIVALENT_28=_m.EQUIVALENT_29, DEVIATIONS_28=_m.DEVIATIONS_29,
+                                    DIRECT_TESTS=_m.DIRECT_TESTS_29)))
       tf, list_file, tcwd = os.path.join(S.SPEC, "tests", "test_neg_direct.py"), os.path.join(S.SPEC, "negative_controls.py"), S.SPEC
     else:
       import negative_controls_28 as NC28
       tf, list_file, tcwd = os.path.join(HERE, "test_neg28_direct.py"), os.path.join(HERE, "negative_controls_28.py"), HERE
-    pt = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rA", tf], cwd=tcwd,
-                        env=S.env(), capture_output=True, text=True)
+    pt = run_cp([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rA", tf], cwd=tcwd, env=S.env())
     passed = {ln.split("::")[1].split()[0] for ln in pt.stdout.splitlines() if ln.startswith("PASSED ") and "::" in ln}
     listed = {}
     for v in list(uncaught):
@@ -819,13 +844,25 @@ def p84(X):
 
 
 # ---- 8.5 -------------------------------------------------------------------------------------------------------------
+_IH = [None]   # the image under evaluation (main)
+
+
 def stress_pair(t, s, lv):
   ts, ss = A21.stress_summary(t), A21.stress_summary(s)
   fv = lambda r: sorted({e[3].hex() for e in r["ext"] if any(e[3])})  # noqa: E731
   keys = ("stop", "ticks", "wdt", "slack_ms_min_after_t6", "passes_over_4.05ms", "sp_min", "fault_bitmap_nonzero_ticks")
   d = {"test": {k: ts.get(k) for k in keys}, "stock": {k: ss.get(k) for k in keys}}
   tsp, ssp = t["sp_min"][0], s["sp_min"][0]
-  ch = {"sp_not_deeper_than_stock": tsp >= ssp, "sp_above_limit_0xFFF8B138": tsp > 0xFFF8B138}
+  # owner ruling 2026-12-14 (proof/ruling_2026-12-14_l6_stack.md): 3.0 may go up to SEED_DISP (16) bytes below stock,
+  # as 8.9 L3 allows; 2.9 and older keep the strict rule. 3.1: extended by the owner to image cedbe5c7 (cave 1b70b75d)
+  # on 2026-12-15 (proof/ruling_2026-12-15_a86a_l6.md)
+  # 3.2 (criteria_32.md U2): strict unless the owner rules for the image on this rule (suite.RULED32_IMAGES["8.5"])
+  allow = S.R30 and (not S.R31 or S.CAVE_SHA.startswith("1b70b75d") or (S.R32 and _IH[0] in S.RULED32_IMAGES["8.5"]))
+  ch = {"sp_not_deeper_than_stock": tsp >= ssp - (SEED_DISP if allow else 0),   # 3.0, and 3.1's cave 1b70b75d: by at most 16 bytes
+        "sp_above_limit_0xFFF8B138": tsp > 0xFFF8B138}
+  d["sp_below_stock_bytes(info)"] = ssp - tsp
+  if S.R32:
+    d["sp_within_16_bytes_of_stock(info: the 3.1 allowance)"] = tsp >= ssp - SEED_DISP
   if lv == 100:
     ch.update({"budget_reached": ts["stop"] == "virtual-time budget reached", "wdt_not_fired": not t["wdt"]["fired"],
                "slack_min>0": (ts.get("slack_ms_min_after_t6") or 0) > 0, "no_pass_over_4.05ms": ts.get("passes_over_4.05ms") == 0})
@@ -1044,6 +1081,21 @@ def refuse_a86(R, G, RF, GF, SXR, SXG, SR, SG, cls, sub=None):
                   "spec_mismatch(refuse_free,good_free)(info)": (RF["mismatch"], GF["mismatch"])}
       out["a"]["ok"] = (len(RF["log"]) == len(GF["log"]) and not rows and RF.get("free_cave") is True
                         and GF.get("free_cave") is True and RF.get("m1") == "refuse" and GF.get("m1") == "good")
+      if S.R31:
+        # 3.2 (criteria_32.md U2): the bounded rule is reported, and judged only for an image the owner has ruled on
+        # on this rule (suite.RULED32_IMAGES["8.6a"]); otherwise exact equality, as 3.0
+        strict32 = S.R32 and _IH[0] not in S.RULED32_IMAGES["8.6a"]
+        # revision 3.1 (owner ruling 2026-12-15, proof/ruling_2026-12-15_a86a_l6.md): the free pair by the bounded
+        # rule (a86k2.part_a_free); exact equality stays as information. 3.0 and older keep exact equality.
+        import a86k2 as A2
+        bk = A2.part_a_free(RF, GF)
+        out["a"].update({"exact_equality(info)": out["a"]["ok"], "rule": bk["rule"], "bounded": bk})
+        out["a"]["ok"] = (bk["ok"] and RF.get("free_cave") is True and GF.get("free_cave") is True
+                          and RF.get("m1") == "refuse" and GF.get("m1") == "good")
+        if strict32:
+          out["a"]["bounded_rule_ok(info: the 3.1 ruling)"] = out["a"]["ok"]
+          out["a"]["ok"] = out["a"]["exact_equality(info)"]
+          out["a"]["rule"] = "3.2 without an owner ruling: exact equality (the bounded rule reported)"
   # (b) zero mismatches, no stray writes, no 0x6B2 counter jumps (timed refuse run)
   if "b" in sub:
     if R is None:
@@ -1449,7 +1501,7 @@ def p86(X):
 
 
 # ---- 8.7 / 8.8 -------------------------------------------------------------------------------------------------------
-CL87 = os.path.join(S.EA, "verify", "closedloop87_29" if S.R29 else "closedloop87_28" if S.R28 else "closedloop87_264" if S.R261 else "closedloop87")   # 2.6.4: restatement T2; 2.8: criteria_28.md U1
+CL87 = os.path.join(S.EA, "verify", "closedloop87_32" if S.R32 else "closedloop87_31" if S.R31 else "closedloop87_30" if S.R30 else "closedloop87_29" if S.R29 else "closedloop87_28" if S.R28 else "closedloop87_264" if S.R261 else "closedloop87")   # 2.6.4: restatement T2; 2.8: criteria_28.md U1
 
 
 def p87(X):
@@ -1466,11 +1518,11 @@ def p87(X):
   os.makedirs(os.path.join(X.D, "logs"), exist_ok=True)
   lg = os.path.join(X.D, "logs", "eval87.log")
   with open(lg, "w") as f:
-    p = subprocess.run([sys.executable, os.path.join(CL87, "eval87.py"), X.cal], cwd=CL87, env=S.env(), stdout=f,
-                       stderr=subprocess.STDOUT)
+    rc87, to87 = S.RT.run([sys.executable, os.path.join(CL87, "eval87.py"), X.cal], T_EVAL, cwd=CL87, env=S.env(), stdout=f,
+                          stderr=subprocess.STDOUT)
   ej = os.path.join(d, "eval87.json")
-  if p.returncode != 0 or not os.path.exists(ej):
-    return {"result": "fail (evaluator error)", "log": lg, "returncode": p.returncode}
+  if rc87 != 0 or not os.path.exists(ej):
+    return {"result": "fail (evaluator error)" + (": FAILED(timeout)" if to87 else ""), "log": lg, "returncode": rc87}
   r = json.load(open(ej))
   if r.get("image_sha256") != X.ih:
     return {"result": "fail (eval87.json is for another image)", "eval87": ej}
@@ -1496,8 +1548,8 @@ def p88(X):
   tl = os.path.join(X.D, "logs", "builder_tests.log")
   # builder tests: run here (not an emulator run), against the pinned cave
   e = dict(S.env(), WP7_CAVE_DIR=S.CAVE_IN)
-  p = subprocess.run([sys.executable, "-m", "pytest", "-n", "4" if S.R28 else "10", "-q", "-p", "no:cacheprovider",
-                      os.path.join(S.BUILDER, "test_build_m1.py")], capture_output=True, text=True, env=e, cwd=S.BUILDER)
+  p = run_cp([sys.executable, "-m", "pytest", "-n", "4" if S.R28 else "10", "-q", "-p", "no:cacheprovider",
+              os.path.join(S.BUILDER, "test_build_m1.py")], env=e, cwd=S.BUILDER)
   open(tl, "w").write(p.stdout + p.stderr)
   out["builder_tests"] = {"exit": p.returncode, "last": (p.stdout.strip().splitlines() or [""])[-1:], "ok": p.returncode == 0}
   os.makedirs(os.path.join(S.BUILDER, "out", "tmp"), exist_ok=True)
@@ -1505,7 +1557,7 @@ def p88(X):
     o2 = os.path.join(td, "b")
     S.build(X.cal, o2, cwd=td)
     a = os.path.join(S.OUT, f"build_{X.cal}")
-    dr = subprocess.run(["diff", "-r", a, o2], capture_output=True, text=True)
+    dr = run_cp(["diff", "-r", a, o2], 600)
     out["determinism"] = {"diff_r_exit": dr.returncode, "diff": dr.stdout[:400], "ok": dr.returncode == 0}
   B = boot_dir(X)
   out["boot_dir"] = B
@@ -1543,17 +1595,16 @@ def p88(X):
   except (TypeError, KeyError, IndexError, StopIteration, OSError, ValueError) as e:
     out["boot"] = {"error": repr(e), "ok": False}
   with tempfile.TemporaryDirectory(dir=os.path.join(S.BUILDER, "out", "tmp")) as td:
-    p = subprocess.run([sys.executable, "-I", "-B", os.path.join(S.BUILDER, "build_m1.py"), "--cave-dir", S.CAVE_IN,
-                        "--cave-sha256", S.CAVE_SHA, "--wp6-review", S.WP6_REVIEW, "--cal", X.cal, "--for-car",
-                        "--out", os.path.join(td, "car"), "--spec", S.SPEC], capture_output=True, text=True, env=S.env())
+    p = run_cp([sys.executable, "-I", "-B", os.path.join(S.BUILDER, "build_m1.py"), "--cave-dir", S.CAVE_IN,
+                "--cave-sha256", S.CAVE_SHA, "--wp6-review", S.WP6_REVIEW, "--cal", X.cal, "--for-car",
+                "--out", os.path.join(td, "car"), "--spec", S.SPEC], env=S.env())
     ref = [ln for ln in (p.stdout + p.stderr).splitlines() if "REFUSED" in ln or "refused" in ln]
-    gate = subprocess.run([sys.executable, "-I", "-B", "-c",
+    gate = run_cp([sys.executable, "-I", "-B", "-c",
                            "import sys; sys.path.insert(0, sys.argv[1]); import build_m1 as B\n"
                            "b = B.run(['--cave-dir', sys.argv[2], '--cal', sys.argv[3], '--test', '--out', sys.argv[4], "
                            "'--spec', sys.argv[5], '--wp6-review', sys.argv[6]], log=lambda *a, **k: None)\n"
                            "try:\n  b.car_gate(b.image_sha)\nexcept B.BuildError as e:\n  print('GATE REFUSED:', e)\n",
-                           S.BUILDER, S.CAVE_IN, X.cal, os.path.join(td, "t"), S.SPEC, S.WP6_REVIEW],
-                          capture_output=True, text=True, env=S.env())
+                           S.BUILDER, S.CAVE_IN, X.cal, os.path.join(td, "t"), S.SPEC, S.WP6_REVIEW], env=S.env())
     out["car_path"] = {"for_car_exit": p.returncode, "refusal": [x[:300] for x in ref[:3]],
                        "no_car_image": not os.path.isdir(os.path.join(td, "car")) or not os.listdir(os.path.join(td, "car")),
                        "gate": [ln[:300] for ln in gate.stdout.splitlines() if "GATE REFUSED" in ln],
@@ -1680,12 +1731,15 @@ def stack_l3(st, te, sw_run, sw_npz):
     k0 = 0
     hs, stk = bytearray(te["ramhash"][k0]), bytearray(sb[k0])
     hs[4 * ln] ^= 1
-    stk[adr - A25.STK_LO] ^= 1
+    if adr >= A25.STK_LO:   # 3.0: D = 376 puts the window's foot on STK_LO, so the byte below is in a non-stack line
+      stk[adr - A25.STK_LO] ^= 1
     rh = list(te["ramhash"]); rh[k0] = bytes(hs)
     rs = list(sb); rs[k0] = bytes(stk)
     nc = _l3_core(st, dict(te, ramhash=rh, ramhash_stk=rs), rows, lo_w)[0]
-    out["negative_control_byte_below_window"] = {"addr": hex(adr), "tick": k0, "fails": nc["unexplained"] > 0}
-    ch["negative_control_fails"] = nc["unexplained"] > 0
+    fails = nc["unexplained"] > 0 or nc["other_line_diffs"] > cnt["other_line_diffs"]   # criteria L3: the check fails
+    out["negative_control_byte_below_window"] = {"addr": hex(adr), "tick": k0, "fails": fails,
+                                                 "unexplained": nc["unexplained"], "other_line_diffs": nc["other_line_diffs"]}
+    ch["negative_control_fails"] = fails
   out["checks"] = ch
   out["ok"] = all(ch.values())
   return out
@@ -2078,9 +2132,12 @@ def p810_dir(X, d):
     for k, v in re_.findall(r"^mid-turn (dead|wrong|stuck)\s+\d+ km/h: TRACK_FAULT after the fault ([\d., ]+)\|", s, re_.M):
       mm.setdefault(k, []).extend(float(x) for x in re_.findall(r"[\d.]+", v))
     info["T3 max after the fault"] = {k: max(v) for k, v in mm.items()}
-    ck["T3 mid-turn wrong <= 1.30 s, dead <= 2.50 s, stuck at the limit <= 10.5 s (A4)"] = (
+    # revision 3.1 (criteria_31.md 8.10): stuck at the limit <= 11.1 s (3.0 measured 10.02 s; the unwind hold of the
+    # self-check, owner "Full hold" 2026-12-14, may add the D3 allowance of 1.10 s); 3.0 and older keep 10.5 s
+    stuck_max = 11.1 if S.R31 else 10.5
+    ck[f"T3 mid-turn wrong <= 1.30 s, dead <= 2.50 s, stuck at the limit <= {stuck_max} s (A4)"] = (
       set(mm) == {"dead", "wrong", "stuck"} and max(mm["wrong"]) <= 1.30 and max(mm["dead"]) <= 2.50
-      and max(mm["stuck"]) <= 10.5)
+      and max(mm["stuck"]) <= stuck_max)
     del mid
   s = txt("s13_notrip")
   if s is not None:
@@ -2161,6 +2218,41 @@ def p810_dir(X, d):
         for p in ("v41_nom", "fit16a"))
       info["T14 stock max"] = max((int(r[6]) for r in rows), default=None)
       info["T14 latched s"] = {f"{k[0]} {k[1]} g{k[2]}": v for k, v in lat.items() if v > 0}
+  if S.R30:   # criteria_30 T15-T17
+    s = txt("t15_closedloop")
+    if s is not None:
+      rows = re_.findall(r"^T15 (\S+) (\S+) err29 (\S+) err30 (\S+) use29 (\S+) use30 (\S+) lag29 (\S+) lag30 (\S+) "
+                         r"lat29 (\d) lat30 (\d) newfaults (\S+)$", s, re_.M)
+      fl = lambda x: float(x)
+      crawl = [r for r in rows if r[1].startswith("crawl")]
+      hw = [r for r in rows if r[1].startswith("hw")]
+      ck["T15 closed loop: 25 plants x 5 scenarios"] = len(rows) == 125 and len({r[0] for r in rows}) == 25
+      ck["T15 crawl_backoff limit use p50 >= 0.99 on every plant"] = bool(rows) and all(
+        fl(r[5]) >= 0.99 for r in rows if r[1] == "crawl_backoff")
+      ck["T15 crawl err_rms <= law 29 + 0.05 deg"] = bool(crawl) and all(fl(r[3]) <= fl(r[2]) + 0.05 for r in crawl)
+      ck["T15 highway err_rms within 0.01 deg of law 29"] = bool(hw) and all(abs(fl(r[3]) - fl(r[2])) <= 0.01 for r in hw)
+      ck["T15 wheel starts back <= law 29 + 0.15 s"] = bool(rows) and all(
+        fl(r[7]) <= fl(r[6]) + 0.15 for r in rows if r[6] != "nan" and r[7] != "nan") and all(
+        (r[6] == "nan") == (r[7] == "nan") for r in rows)
+      ck["T15 no fault and no latch law 29 does not have"] = bool(rows) and all(
+        r[10] == "-" and not (r[9] == "1" and r[8] == "0") for r in rows)
+      info["T15 worst crawl err delta"] = max((fl(r[3]) - fl(r[2]) for r in crawl), default=None)
+    s = txt("t16_replays")
+    if s is not None:
+      rows = re_.findall(r"^T16 (\S+) ticks (\d+) steer29 (\d+) steer30 (\d+) lost (\d+) newreason (\d+) "
+                         r"s_above40 (\d+) s_driver (\d+) s_on (\d+) logmiss29 (\d+) logmiss30 (\d+)$", s, re_.M)
+      ck["T16 tester drives: 7 drives"] = len(rows) == 7
+      ck["T16 law 30 steers on every tick law 29 steers, no new REASON"] = bool(rows) and all(
+        r[4] == "0" and r[5] == "0" for r in rows)
+      ck["T16 S = 0 above 40 km/h and above t_freeze"] = bool(rows) and all(r[6] == "0" and r[7] == "0" for r in rows)
+      info["T16 S on ticks"] = {r[0]: int(r[8]) for r in rows}
+      info["T16 open-loop log agreement (ticks the log steered, replay not; law 29 / 30)"] = {
+        r[0]: (int(r[9]), int(r[10])) for r in rows}
+    p_ = os.path.join(d, "spec_tests.txt")
+    s = open(p_).read() if os.path.exists(p_) else ""
+    ck["T17 latch: test_rev30_latch in the spec tests (61 offsets), suite passing"] = (
+      "test_rev30_latch" in open(os.path.join(S.SPEC, "tests", "test_rev27.py")).read()
+      and s.rstrip().endswith("exit 0"))
   ho = C.hand_over_ticks(cal.__getitem__)
   ck["T12 law_stock_n + release ramp <= HAND_OVER_TICKS 350"] = C.HAND_OVER_TICKS == 350 and ho <= 350
   info["T12 hand_over ticks"] = ho
@@ -2192,10 +2284,233 @@ def p810(X):
   return out
 
 
+# ---- revision 3.1 (criteria_31.md): 8.11 the dropout tests, 8.12 the static feed-forward bound -----------------
+D_LINE = {
+  "d1": r"^D1 (PASS|FAIL): (\d+) replay faults over (\d+) drives$",
+  "d2": r"^D2 (PASS|FAIL): (\d+) of (\d+) judged runs fail \((\d+) faults, (\d+) slow recoveries\)$",
+  "d3": r"^D3 (PASS|FAIL): (\d+) reference catches checked, (\d+) fail(?:, later within the allowance: (\d+) \(the latest by ([\d.]+) s\))?$",
+  "d4": r"^D4 (PASS|FAIL): (\d+) runs, (\d+) with a fault, (\d+) over the margin",
+}
+
+
+# criteria_31.md 8.11 D1: the 15 logged angle drives (owner 2026-12-15: "Use all of the angle logs we have available").
+# Named, so a missing data file fails the proof instead of leaving a shorter run that passes.
+D1_DRIVES = ("00000103", "0000011c", "0000011d", "00000187", "0000018b", "0000018d", "0000018e",      # tester, data30
+             "00000184", "0000018f", "f0ff_030", "r16a",                                              # tester and drive 3
+             "000001ce", "000001d0", "000001d1", "000001d3")                                          # owner
+
+
+def p811_dir(X, d):
+  """criteria_31.md 8.11: the dropout tests D1-D4 (v51_2026-12-14/dropout/criteria_dropout.md, with its amendments
+  of 2026-12-14 and 2026-12-15) on the outputs of proof/run_dropout.sh in d. Each test's own verdict line is read; the counts
+  in it are checked against the criteria as well, so a PASS line with the wrong run set does not pass."""
+  import re as re_
+  out = {"criteria": S.CRITERIA28, "criteria_sha256": S.CRITERIA28_SHA, "dir": d, "checks": {}, "info": {}}
+  ck, info = out["checks"], out["info"]
+  m = {}
+  for k, pat in D_LINE.items():
+    p = os.path.join(d, k + ".txt")
+    if not os.path.exists(p):
+      ck[f"{k.upper()}: output present"] = False
+      continue
+    s = open(p).read()
+    ck[f"{k.upper()}: test exit 0"] = s.rstrip().endswith("exit 0")
+    ck[f"{k.upper()}: ran on this image's calibration and spec"] = (
+      f"\ncalibration {X.cal}\n" in s and f" spec {S.SPEC} cal {X.cal}\n" in s
+      and S.sha(open(os.path.join(S.SPEC, "angle_ref_mazda.py"), "rb").read()) in s
+      and S.sha(open(os.path.join(S.SPEC, "consts.py"), "rb").read()) in s)
+    mm = re_.findall(pat, s, re_.M)
+    ck[f"{k.upper()}: one verdict line"] = len(mm) == 1
+    if len(mm) == 1:
+      m[k] = mm[0]
+      info[k.upper()] = next(ln for ln in s.splitlines() if re_.match(pat, ln))
+  if "d1" in m:
+    s1 = open(os.path.join(d, "d1.txt")).read()
+    seen = set(re_.findall(r"^D1 (\S+) [\d.]+ min: replay faults \d+ ", s1, re_.M))
+    ck["D1 logged drives: PASS, 0 latched faults, 15 drives"] = m["d1"][0] == "PASS" and int(m["d1"][1]) == 0 and int(m["d1"][2]) == 15
+    ck["D1 every one of the 15 named drives was replayed (no data file missing)"] = seen == set(D1_DRIVES)
+    info["D1 drives missing"] = sorted(set(D1_DRIVES) - seen)
+    info["D1 drives not in the list"] = sorted(seen - set(D1_DRIVES))
+  if "d2" in m:
+    ck["D2 override sweep: 480 judged runs (plants 1.0, 0.75 and 0.6)"] = int(m["d2"][2]) == 480
+    ck["D2 override sweep: 0 runs with a latched fault"] = int(m["d2"][3]) == 0
+    ck["D2 override sweep: PASS (plants 1.0 and 0.75: back within the baseline + 1.0 deg or within 2.0 deg of the plan, within 2.0 s, or 3.0 s when the excess error stays under 6 deg; plant 0.6: faults only)"] = (
+      m["d2"][0] == "PASS" and int(m["d2"][1]) == 0)
+    info["D2 slow recoveries"] = int(m["d2"][4])
+    info["D2 reported, not judged (0.6 plant)"] = len(re_.findall(r"^D2 reported \(0\.6 plant, recovery not judged\)", open(os.path.join(d, "d2.txt")).read(), re_.M))
+  if "d3" in m:
+    ck["D3 still catches a wrong EPS: PASS, 189 reference catches checked, 0 fail"] = (
+      m["d3"][0] == "PASS" and int(m["d3"][1]) == 189 and int(m["d3"][2]) == 0)
+    info["D3 later within the allowance"] = (int(m["d3"][3] or 0), float(m["d3"][4] or 0))
+  if "d4" in m:
+    pk = re_.search(r"^D4 counter peak (\d+) of 250 at .*; feed-forward minus limit, worst tick: (-?\d+)$",
+                    open(os.path.join(d, "d4.txt")).read(), re_.M)
+    ck["D4 counter peak <= 125 of 250 and |FF| <= dlim on every tick"] = bool(pk) and int(pk.group(1)) <= 125 and int(pk.group(2)) <= 0
+    info["D4 counter peak, FF minus limit"] = pk and (int(pk.group(1)), int(pk.group(2)))
+    ck["D4 plans and knocks: PASS, 1344 runs (plants 1.0, 0.75 and 0.6), 0 with a fault, 0 over the margin"] = (
+      m["d4"][0] == "PASS" and int(m["d4"][1]) == 1344 and int(m["d4"][2]) == 0 and int(m["d4"][3]) == 0)
+  out["result"] = result(bool(ck) and all(v is True for v in ck.values()))
+  return out
+
+
+def p811(X):
+  d = os.path.join(X.D, "dropout")
+  out = p811_dir(X, d)
+  # negative control: the same checker on a copy of the outputs with one fault added to D1's verdict and D3's and
+  # D4's turned to FAIL; it must fail
+  import shutil as sh_
+  with tempfile.TemporaryDirectory() as td:
+    nd = os.path.join(td, "dropout")
+    if os.path.isdir(d):
+      sh_.copytree(d, nd)
+      for n, a, b in (("d1", "D1 PASS: 0 replay faults", "D1 PASS: 1 replay faults"), ("d3", "D3 PASS", "D3 FAIL"),
+                      ("d4", " 0 with a fault", " 1 with a fault")):
+        p = os.path.join(nd, n + ".txt")
+        if os.path.exists(p):
+          open(p, "w").write(open(p).read().replace(a, b, 1))
+    neg = p811_dir(X, nd)
+  out["negative_control"] = {"edit": "one fault added to D1's and D4's verdict lines, D3's verdict turned to FAIL",
+                             "failed_checks": [k for k, v in neg["checks"].items() if v is not True],
+                             "result": neg["result"]}
+  return out
+
+
+def ff_bound(blob, rev31=True):
+  """criteria_31.md 8.12 on one calibration block, at every speed word v = 0..SPEED_MAX_RAW, dlim(v) = min(d_max,
+  consts.stock_limit(v)):
+    S1a  F(v) = interp_floor(ffcap_d, v) <= dlim(v): the capped part alone never asks for more than the limit;
+    S1b  the law's feed-forward (spec stage_ff then ff_dlim, run on the reference at the largest r and shaped rate of
+         each sign, and at the stock limit 1: the smallest dlim) is |FF| <= dlim on every one of those states.
+  Information: the speed words where F(v) + the largest kv term is above dlim(v) (the clamp binds there)."""
+  ref = AR.AngleRef(cal_blob=blob)
+  cal = ref.cal
+  was = C.REV31
+  C.REV31 = rev31
+  a = {"S1a_violations": [], "S1b_violations": [], "clamp_binds_at": [], "worst_F_minus_dlim": None, "worst_FF_minus_dlim": None}
+  try:
+    for v in range(C.SPEED_MAX_RAW + 1):
+      f = ref.interp_floor("ffcap_d", v)
+      kv = min(cal.s32("kv_sat"), abs(ref.interp("kv_q16", v)) * C.RATE_CAP_Q8 >> 16)
+      dl = min(cal.s32("d_max"), C.stock_limit(v))
+      a["worst_F_minus_dlim"] = max(a["worst_F_minus_dlim"] or -10**9, f - dl)
+      if f > dl:
+        a["S1a_violations"].append(v)
+      if f + kv > dl:
+        a["clamp_binds_at"].append(v)
+      for lim in (dl, 1):
+        ref._dlim = lim
+        for sg in (1, -1):
+          for rate in (C.RATE_CAP_Q8, 0, -C.RATE_CAP_Q8):
+            ref.set("r_q8", sg * cal.s32("cap_a") * C.Q8)
+            ref.set("v_q8", sg * rate)
+            ff = ref.ff_dlim(ref.stage_ff(v))
+            a["worst_FF_minus_dlim"] = max(a["worst_FF_minus_dlim"] or -10**9, abs(ff) - lim)
+            if abs(ff) > lim and v not in a["S1b_violations"]:
+              a["S1b_violations"].append(v)
+  finally:
+    C.REV31 = was
+  return a
+
+
+def _span(vs):
+  return f"{len(vs)} speed words" + (f", {vs[0]}..{vs[-1]}" if vs else "")
+
+
+def p812(X):
+  """criteria_31.md 8.12: the static feed-forward bound on the calibration block AS IT SITS IN THE IMAGE.
+  Negative controls: the same check with the 3.1 clamp off (REV31 off) must fail S1b, and on cal_target_r9b's block
+  must fail S1a."""
+  img = open(os.path.join(X.D, "image.bin"), "rb").read()
+  blob = img[C.CAL_ADDR:C.CAL_ADDR + C.CAL_LENGTH]
+  out = {"criteria": S.CRITERIA28, "criteria_sha256": S.CRITERIA28_SHA, "checks": {}, "info": {}}
+  ck, info = out["checks"], out["info"]
+  ck["the image's block is the calibration's (serialise_cal)"] = blob == C.serialise_cal(X.cald)
+  a = ff_bound(blob)
+  ck["S1a F(v) <= dlim(v) at every speed word"] = not a["S1a_violations"]
+  ck["S1b |FF| <= dlim on the law at every speed word, both signs, largest r and rate, dlim(v) and dlim 1"] = not a["S1b_violations"]
+  info.update({"S1a violations": _span(a["S1a_violations"]), "S1b violations": _span(a["S1b_violations"]),
+               "worst F(v) - dlim(v)": a["worst_F_minus_dlim"], "worst |FF| - dlim": a["worst_FF_minus_dlim"],
+               "clamp binds (F + kv > dlim) at": _span(a["clamp_binds_at"])})
+  n1 = ff_bound(blob, rev31=False)
+  n2 = ff_bound(C.serialise_cal(CS.load("cal_target_r9b")))
+  out["negative_control"] = {
+    "clamp_off": {"edit": "REV31 off (the 3.0 law) on the same block", "S1b violations": _span(n1["S1b_violations"]),
+                  "result": result(not n1["S1b_violations"])},
+    "r9b_block": {"edit": "cal_target_r9b's block (ffcap_d 1400 / 2208 from 40 km/h)", "S1a violations": _span(n2["S1a_violations"]),
+                  "result": result(not n2["S1a_violations"])}}
+  out["result"] = result(all(v is True for v in ck.values()))
+  return out
+
+
+# ---- revision 3.2 (criteria_32.md): 8.13 the THETA trim (P1) --------------------------------------------------------
+P813_TESTS = ("test_p1_ids_and_layout", "test_p1_k_of_v", "test_p1_learning_step_slew_tau_and_clamp",
+              "test_p1_goldens_behave", "test_p1_control_breaks_its_golden", "test_p1_controls_are_the_spec_without_their_fault",
+              "test_p1_below_40_is_31_on_every_low_speed_31_golden", "test_p1_tick_identity_below_40",
+              "test_r32_only_the_fast_checksum_changes", "test_r32_off_is_31_on_every_31_scenario")
+
+
+def p813(X):
+  """criteria_32.md 8.13: the trim on the spec. T1 the spec's own P1 tests (tests/test_rev27.py, P813_TESTS: layout,
+  k(v), the learning step, the P1 goldens, the four controls, bit-identity below 40 km/h against V5.1's goldens and
+  tick by tick from any state, 3.2 without P1 = 3.1 but for the fast checksum) all pass, none skipped as a whole.
+  The cave side is 8.2's: the P1 goldens are in its golden corpus and the four P1 mutants in its ladder.
+  Negative control: the below-40 identity check against V5.1's goldens with the control P1WrongApplySpeed (k from
+  20 km/h) must fail."""
+  out = {"criteria": S.CRITERIA28, "criteria_sha256": S.CRITERIA28_SHA, "checks": {}, "info": {}}
+  ck, info = out["checks"], out["info"]
+  junit = os.path.join(X.D, "p813_junit.xml")
+  env = dict(os.environ, REV27="1", EPS_SPEC_DIR=S.SPEC, PYTHONDONTWRITEBYTECODE="1")
+  k = " or ".join(P813_TESTS)
+  r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "6",
+                      os.path.join(S.SPEC, "tests", "test_rev27.py"), "-k", k, f"--junitxml={junit}"],
+                     cwd=S.SPEC, env=env, capture_output=True, text=True, timeout=3600)
+  import xml.etree.ElementTree as ET
+  cases = [(c.get("name"), [x.tag for x in c]) for c in ET.parse(junit).getroot().iter("testcase")]
+  failed = [n for n, t in cases if "failure" in t or "error" in t]
+  ran = {n.split("[")[0] for n, t in cases if "skipped" not in t}
+  ck["T1 every P1 / 3.2 spec test passes"] = r.returncode == 0 and not failed
+  ck["T1 every named test ran"] = set(P813_TESTS) <= ran
+  info.update({"tests": len(cases), "failed": failed[:10], "not run": sorted(set(P813_TESTS) - ran),
+               "pytest tail": r.stdout.strip().splitlines()[-1:] if r.stdout else []})
+  # the negative control: test_p1_tick_identity_below_40's comparison (one tick, trim word +1 deg, against the spec
+  # without P1) on the low-speed ticks of a few goldens, with the control's apply speed (k from 20 km/h): it must differ
+  sys.path.insert(0, os.path.join(S.SPEC, "tests"))
+  import copy
+  import scenarios as SC
+  import test_rev27 as TR
+  ndiff = nt = 0
+  for name in ("p1_low", "p1_ramp", "stop_go"):
+    if name not in SC.SCENARIOS:
+      continue
+    doc = TR._doc(name)
+    ins = SC.dec_inputs(doc["inputs"])
+    ref = SC.make_ref(cal_overrides=doc["cal_overrides"], fill=bytes.fromhex(doc["init_fill"]) if doc["init_fill"] else None)
+    for t, inp in enumerate(ins):
+      if t % 5 == 0 and 40 < inp.get("speed_raw", 0) <= 80 and inp.get("called", True):
+        a = copy.deepcopy(ref)
+        a.__class__ = TR.P1WrongApplySpeed
+        a.set("trim_q16", C.TRIM_MAX)
+        b = copy.deepcopy(a)
+        b.__class__ = type(ref)
+        oa = a.tick(dict(inp))
+        with TR.law32pre():
+          ob = b.tick(dict(inp))
+        nt += 1
+        ndiff += any(oa.get(k) != ob.get(k) for k in ("reason", "slot", "slot_written", "tx_fast"))
+      ref.tick(dict(inp))
+  out["negative_control"] = {"apply_from_20": {"edit": "P1WrongApplySpeed: k(v) from 20 km/h; one tick at 20-40 km/h with "
+                                                       "the trim word at +1 deg, against the spec without P1",
+                                               "ticks": nt, "ticks differing": ndiff,
+                                               "result": result(nt > 0 and ndiff == 0)}}
+  out["result"] = result(all(v is True for v in ck.values()))
+  return out
+
+
 def main():
   cal = sys.argv[1]
   only = sys.argv[2].split(",") if len(sys.argv) > 2 else None
   X = Ctx(cal)
+  _IH[0] = X.ih
   W = os.path.abspath(os.environ.get("WP8_EVAL_OUT") or X.D)   # where the verdict files go (default: the image dir)
   os.makedirs(os.path.join(W, "proofs"), exist_ok=True)
   print(f"spec {S.SPEC} consts.py sha256 {X.meta['consts_sha256']}\nimage {X.ih} ({cal})", flush=True)
@@ -2203,7 +2518,9 @@ def main():
   for pid, fn in (("wp8.1-stock-identity", p81), ("wp8.2-cave-equals-spec", p82), ("wp8.3-motor-output", p83),
                   ("wp8.4-limits", p84), ("wp8.5-timing-stress", p85), ("wp8.6-fault-injection", p86),
                   ("wp8.7-closed-loop", p87), ("wp8.8-builder-and-boot-acceptance", p88),
-                  ("wp8.9-rev25-scenarios", p89)) + (((("wp8.10-rev29-selfcheck" if S.R29 else "wp8.10-rev28-selfcheck"), p810),) if S.R28 else ()):
+                  ("wp8.9-rev25-scenarios", p89)) + (((("wp8.10-rev31-selfcheck" if S.R31 else "wp8.10-rev30-selfcheck" if S.R30 else "wp8.10-rev29-selfcheck" if S.R29 else "wp8.10-rev28-selfcheck"), p810),) if S.R28 else ()) + (
+                  (("wp8.11-rev31-dropout", p811), ("wp8.12-rev31-ff-bound", p812)) if S.R31 else ()) + (
+                  (("wp8.13-rev32-trim", p813),) if S.R32 else ()):
     if only and pid not in only:
       continue
     print("evaluating", pid, flush=True)
@@ -2243,7 +2560,7 @@ def main():
     elif pid != "wp8.7-closed-loop":
       nc[pid] = "NOT OK (negative control not run: its input run is missing)"
   # a proof that passes on an incomplete run set is not a pass: list every planned run whose output is missing
-  planned = [j for j in S.jobs(X.D, cal, X.meta) if j[0].startswith(("p3_", "stock_", "bare_", "bootacc"))]
+  planned = [j for j in S.jobs(X.D, cal, X.meta) if j[0].startswith(("p3_", "stock_", "bare_", "bootacc"))]   # (8.10's and 8.11's own outputs are checked by p810 / p811: a missing one fails that proof)
   missing = [j[0] for j in planned if not os.path.exists(j[3])]
   final = {}
   for pid, r in res.items():
@@ -2254,7 +2571,10 @@ def main():
       rr = "fail (negative control did not fail)"
     final[pid] = rr
   stamp = None
-  if all(v == "pass" for v in final.values()) and not only and not S.CRITERIA29_DRAFT:
+  # revision 3.1 (criteria_31.md "Strictness and stamp"): no stamp for a calibration the owner has not
+  # confirmed (no entry in confirmed_cals.DECISIONS), whatever the proofs say
+  unconfirmed = S.R31 and cal not in S.CONFIRMED_CALS
+  if all(v == "pass" for v in final.values()) and not only and not S.CRITERIA29_DRAFT and not unconfirmed:
     sys.path.insert(0, S.BUILDER)
     import build_m1 as BM
     dj = json.load(open(os.path.join(X.D, "builder.diff.json")))
@@ -2267,9 +2587,11 @@ def main():
           "results": final, "negative_controls": nc, "planned_runs_missing": missing, "reuse_checks": X.reuse,
           "stock_side_references_read": [{"path": p, **v} for p, v in sorted(X.reused.items())],
           "harness_sha256": res["P0"].get("harness_sha256"), "stamp_written": bool(stamp),
-          "stamp_note": stamp if stamp else ("no stamp: criteria_29 is a draft awaiting owner approval (WP8_CRITERIA29_DRAFT)"
-                                             if S.CRITERIA29_DRAFT and all(v == "pass" for v in final.values())
-                                             else "no stamp: not every proof is pass (see the table above)")}
+          "stamp_note": stamp if stamp else (
+            "no stamp: not every proof is pass (see the table above)" if not all(v == "pass" for v in final.values()) else
+            f"no stamp: the criteria file is a draft awaiting owner approval ({S.CRITERIA28})" if S.CRITERIA29_DRAFT else
+            f"no stamp: {cal} is not an owner-confirmed calibration (no confirmed_cals.DECISIONS entry)" if unconfirmed else
+            "no stamp: partial evaluation")}
   e1r = res.get("X1-fast-emulator-crosscheck")
   if e1r:   # amendment X1: name the emulator build and the cross-check
     summ["emulator"] = {"mode": "fast (amendment X1)", **(e1r.get("emulator") or {}),
@@ -2288,6 +2610,15 @@ def main():
     L += ["", f"emulator: FAST build {em.get('build_id')} lib sha256 {em.get('lib_sha256')} (sources: "
               f"{', '.join(f'{k} {v[:12]}' for k, v in (em.get('emulator_sources_sha256') or {}).items())})",
           f"cross-check on the canonical emulator: " + ", ".join(f"{n} {v}" for n, v in em["crosscheck"].items())]
+  # revision 3.1: the suite's own summary (suite.finish): every job that failed on its deadline, by name
+  sj = os.path.join(X.D, "suite_summary.json")
+  if os.path.exists(sj):
+    ss = json.load(open(sj))
+    if ss.get("failed") or ss.get("outputs_missing"):
+      L += ["", f"suite ({ss.get('time')}): {len(ss.get('failed', {}))} jobs failed on a deadline, "
+                f"{len(ss.get('outputs_missing', []))} without an output"]
+      L += [f"  {n}: {why}" for n, why in ss.get("failed", {}).items()]
+      L += [f"  {n}: no output" for n in ss.get("outputs_missing", []) if n not in ss.get("failed", {})]
   L += ["", summ["stamp_note"]]
   open(os.path.join(W, "SUMMARY.txt" if not only else "SUMMARY_partial.txt"), "w").write("\n".join(L) + "\n")
   print("\n".join(L))

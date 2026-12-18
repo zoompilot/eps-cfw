@@ -21,6 +21,13 @@ Layout:
 
 usage: python3 suite.py CAL [--jobs N] [--force] [--only PREFIX] [--list] [--emu {canonical,fast}]
 
+Revision 3.1 (proof/criteria_31.md): no job can hang the suite. Every subprocess has a deadline (TIMEOUTS, 3 x
+the longest run of its kind in the 2026-12-14 V5 suite, x WP8_TIMEOUT_SCALE); a job that passes it is killed with its
+whole process group, reported by name as FAILED(timeout), and the suite goes on to its summary (exit 3: finished, with
+failed jobs; evaluate.py then fails the proofs whose runs are missing). <image>/logs/heartbeat.log gets one line a
+minute (HEARTBEAT_S) naming every running job and its elapsed time. Two jobs are new under 3.1: the dropout tests
+D1-D4 (EPS_DROPOUT_DIR) and nothing else that needs an emulator (the static feed-forward bound is evaluate.py's).
+
 --emu fast (criteria.md amendment X1, 2026-12-08): the emulator jobs run on eps_angle/emu_fast; proof/xcheck.py checks
 that build first, re-runs a fixed cross-check set on the canonical emulator and fails the run on any difference. The
 canonical emulator is the default. Every job records the emulator that ran it in its .rc.json ("emu").
@@ -41,6 +48,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import xcheck as XC  # noqa: E402
 import negcov as NCV  # noqa: E402
+import run_to as RT  # noqa: E402
 EA = os.path.dirname(HERE)
 BUILDER = os.path.join(EA, "builder")
 FW = os.path.join(EA, "firmware")
@@ -93,7 +101,7 @@ if R28 and hashlib.sha256(open(os.path.join(HERE, "criteria_28.md"), "rb").read(
 # it) with the 2.9 pins below: the cave, the WP6 review pin, the mutant dir, the stack window, the criteria file and 8.10
 # with T14. Until the owner approves criteria_29.md the suite runs only with WP8_CRITERIA29_DRAFT=1 against
 # proof/criteria_29_PROPOSED.md; evaluate.py writes no stamp then.
-R29 = (BUILD_ID in (0x11, 0x12) and CAL_VERSION == 12 and re.search(r"^R_TRACK_FAULT = 15\b", _CONSTS_TXT, re.M) is not None
+R29 = (BUILD_ID in (0x11, 0x12, 0x13, 0x14) and CAL_VERSION == 12 and re.search(r"^R_TRACK_FAULT = 15\b", _CONSTS_TXT, re.M) is not None
        and re.search(r"^GATE_TOL16 = 36\b", _CONSTS_TXT, re.M) is not None
        and re.search(r"^REV29 = True\b", _CONSTS_TXT, re.M) is not None)
 CAVE_29_SHA = "f4a8a6fa611829782abcdda539e9a0df8e7c51b96190a022ce56d6752ef44c35"
@@ -113,6 +121,91 @@ if R29:
                      "to run against criteria_29_PROPOSED.md without a stamp")
   CRITERIA28_SHA = hashlib.sha256(open(_c29, "rb").read()).hexdigest()
   CAVE_28_SHA, R28 = CAVE_29_SHA, True     # the 2.8 identity checks compare against the 2.9 cave
+# Revision 3.0 (V5, proof/criteria_30.md, owner-approved 2026-12-14): the 2.9 machinery (R29 and R28 are True under it)
+# with the 3.0 pins: BUILD 0x12, LAYOUT 5, REV30 = True in consts.py; cave a65aac45; mutants neg30; stack window 30;
+# 8.10 with T15-T17.
+R30 = R29 and BUILD_ID in (0x12, 0x13, 0x14) and re.search(r"^REV30 = True\b", _CONSTS_TXT, re.M) is not None
+CAVE_30_SHA = "a65aac45a9ea76b8dcece29061f166ce069178d651b1a4710a59c4422b055871"
+CRITERIA30_DRAFT = False
+if R29 and BUILD_ID in (0x12, 0x13, 0x14) and not R30:
+  raise SystemExit(f"spec: BUILD {BUILD_ID:#x} without REV30 = True: no proof profile")
+# Revision 3.1 (V5.1, proof/criteria_31.md, adopted 2026-12-15): the 3.0 machinery (R30, R29 and R28 are True
+# under it) with the 3.1 pins: BUILD 0x13, REV31 = True in consts.py; cave 1b70b75d; mutants neg31; stack window 31;
+# 8.10 as 3.0; two new proofs, 8.11 (dropout tests D1-D4) and 8.12 (static feed-forward bound).
+R31 = R30 and BUILD_ID in (0x13, 0x14) and re.search(r"^REV31 = True\b", _CONSTS_TXT, re.M) is not None
+CAVE_31_SHA = "1b70b75d3a7af49b20468e77f957119013fd902b98296f11e8497d67da042aaf"
+CRITERIA31_DRAFT = False
+if R30 and BUILD_ID in (0x13, 0x14) and not R31:
+  raise SystemExit(f"spec: BUILD {BUILD_ID:#x} without REV31 = True: no proof profile")
+# Revision 3.2 (V5.2, proof/criteria_32.md, 2026-12-17): the 3.1 machinery (R31 and everything under it is True) with
+# the 3.2 pins: BUILD 0x14, REV32 = True (the fast frame on 0x219) and REV32_TRIM = True (P1, the THETA trim) in
+# consts.py; cave b83708f0; mutants neg32; stack window 32; closedloop87_32; one new proof, 8.13 (the trim).
+R32 = (R31 and BUILD_ID == 0x14 and re.search(r"^REV32 = True\b", _CONSTS_TXT, re.M) is not None
+       and re.search(r"^REV32_TRIM = True\b", _CONSTS_TXT, re.M) is not None)
+CAVE_32_SHA = "b83708f0b3c2ed3b719a09adf31cee452c27578f6fddece04eccf8f2572acc96"
+if R31 and BUILD_ID == 0x14 and not R32:
+  raise SystemExit("spec: BUILD 0x14 without REV32 = True and REV32_TRIM = True: no proof profile")
+# criteria_32.md U2: the owner rulings of 2026-12-15 (proof/ruling_2026-12-15_a86a_l6.md: the 16-byte stack allowance of
+# 8.5 and the bounded rule of 8.6 part (a)) were given for 3.1's image cedbe5c7 only. A 3.2 image is judged by the
+# strict rules (exact equality, no allowance) unless its sha256 is listed here, which takes the owner's ruling for that
+# image; evaluate.py reports the bounded and allowance verdicts beside the strict ones either way. One set per rule, so a
+# ruling on one proof never loosens the other: "8.5" the 16-byte stack allowance, "8.6a" the bounded rule of A86 (a).
+# 2026-12-18 (proof/ruling_2026-12-18_a86a_v52.md): the owner ruled the bounded rule for TEST image 64d140e7 (8.6 (a)
+# only; 8.5 stays strict and passed strict).
+RULED32_IMAGES = {"8.5": (), "8.6a": ("64d140e769d595c1991e520d1a063f478a13791507255e8553277e94d1accd09",)}
+if R30 and BUILD_ID == 0x12 and re.search(r"^REV31 = True\b", _CONSTS_TXT, re.M) is not None:
+  raise SystemExit("spec: BUILD 0x12 with REV31 = True: no proof profile (3.1 is BUILD 0x13)")
+if R31:
+  _c31 = os.path.join(HERE, "criteria_31.md")
+  # proof/criteria_31.md as adopted 2026-12-15 under the owner's session sign-off (the file says how); pinned here
+  CRITERIA31_SHA = "d29e5ad94a43cc622edbee3366d39954587fe2f571bea1b9ca2202aa8e68ff49"
+  if R32:
+    # proof/criteria_32.md (2026-12-17, under the owner's session sign-off of that day; the file says what rests on
+    # what); pinned here. Without it: WP8_CRITERIA31_DRAFT=1 runs criteria_32_PROPOSED.md without a stamp.
+    _c31 = os.path.join(HERE, "criteria_32.md")
+    CRITERIA31_SHA = CRITERIA32_SHA = "6646e38cc886cae91f33503b4144843609cdc00945973868a05a286a9a66b521"
+  if R32 and os.path.exists(_c31):
+    if hashlib.sha256(open(_c31, "rb").read()).hexdigest() != CRITERIA32_SHA:
+      raise SystemExit("proof/criteria_32.md is not the pinned 3.2 criteria file (sha256 differs)")
+    CRITERIA28 = "criteria_32.md (owner session sign-off 2026-12-17)"
+  elif R32 and os.environ.get("WP8_CRITERIA31_DRAFT") == "1":
+    _c31, CRITERIA31_DRAFT = os.path.join(HERE, "criteria_32_PROPOSED.md"), True
+    CRITERIA28 = "criteria_32_PROPOSED.md (DRAFT, not adopted: no stamp)"
+  elif R32:
+    raise SystemExit("spec 3.2: proof/criteria_32.md is not installed; set WP8_CRITERIA31_DRAFT=1 to run against "
+                     "criteria_32_PROPOSED.md without a stamp")
+  elif os.path.exists(_c31):
+    if CRITERIA31_SHA is None or hashlib.sha256(open(_c31, "rb").read()).hexdigest() != CRITERIA31_SHA:
+      raise SystemExit("proof/criteria_31.md is not the adopted, pinned 3.1 criteria file (sha256 differs)")
+    CRITERIA28 = "criteria_31.md (owner session sign-off 2026-12-15)"
+  elif os.environ.get("WP8_CRITERIA31_DRAFT") == "1":
+    _c31, CRITERIA31_DRAFT = os.path.join(HERE, "criteria_31_PROPOSED.md"), True
+    CRITERIA28 = "criteria_31_PROPOSED.md (DRAFT, not owner-approved: no stamp)"
+  else:
+    raise SystemExit("spec 3.1: proof/criteria_31.md is not installed (owner approval pending); set "
+                     "WP8_CRITERIA31_DRAFT=1 to run against criteria_31_PROPOSED.md without a stamp")
+  CRITERIA28_SHA = hashlib.sha256(open(_c31, "rb").read()).hexdigest()
+  if R32:
+    CAVE_31_SHA = CAVE_32_SHA        # every 3.1, 3.0, 2.9 and 2.8 identity check compares against the 3.2 cave
+  CAVE_30_SHA = CAVE_31_SHA          # every 3.0, 2.9 and 2.8 identity check compares against the 3.1 cave
+  CAVE_29_SHA = CAVE_28_SHA = CAVE_31_SHA
+  CRITERIA29_DRAFT = CRITERIA30_DRAFT = CRITERIA31_DRAFT
+if R30 and not R31:
+  _c30 = os.path.join(HERE, "criteria_30.md")
+  CRITERIA30_SHA = "095db380aea8d19eb32c4d100c717ac62bba4705cd89cb4ec2c8af4d4fdca163"   # as owner-approved 2026-12-14
+  if os.path.exists(_c30):
+    if hashlib.sha256(open(_c30, "rb").read()).hexdigest() != CRITERIA30_SHA:
+      raise SystemExit("proof/criteria_30.md is not the owner-approved 3.0 criteria file (sha256 differs)")
+    CRITERIA28 = "criteria_30.md (owner-approved)"
+  elif os.environ.get("WP8_CRITERIA30_DRAFT") == "1":
+    _c30, CRITERIA30_DRAFT = os.path.join(HERE, "criteria_30_PROPOSED.md"), True
+    CRITERIA28 = "criteria_30_PROPOSED.md (DRAFT, not owner-approved: no stamp)"
+  else:
+    raise SystemExit("spec 3.0: proof/criteria_30.md is not installed")
+  CRITERIA28_SHA = hashlib.sha256(open(_c30, "rb").read()).hexdigest()
+  CAVE_29_SHA = CAVE_30_SHA          # every 2.9 identity check compares against the 3.0 cave
+  CAVE_28_SHA = CAVE_30_SHA
+  CRITERIA29_DRAFT = CRITERIA30_DRAFT
 if not R29:   # this repository carries spec 2.9 only; the older profiles below are kept as the research wrote them
   raise SystemExit(f"spec {SPEC}: BUILD {BUILD_ID:#x} CAL_VERSION {CAL_VERSION}: not spec 2.9 (set EPS_SPEC_DIR to spec30)")
 if R26 and not R28 and (BUILD_ID != 0x0C or CAL_VERSION != 8 or not R262 or not R263 or not R264):
@@ -120,7 +213,7 @@ if R26 and not R28 and (BUILD_ID != 0x0C or CAL_VERSION != 8 or not R262 or not 
                    "2.6.4 (CAL_VERSION 8, the w_op FIR, the feed-forward clamp, the slew monitor SLEW_MON); 2.6.3, "
                    "2.6.2, 2.6.1 and 2.6.0 are superseded and are not evaluated")
 R261 = R26   # the build-12 profile (name kept: every R261 branch below is the build-12 one, now pinned for 2.6.4)
-PROFILE = ("2.9 (" + CRITERIA28 + ")") if R29 else "2.8 (criteria_28.md, owner-approved 2026-12-11)" if R28 else "2.6.4" if R261 else "2.5.4"
+PROFILE = ("3.2 (" + CRITERIA28 + ")") if R32 else ("3.1 (" + CRITERIA28 + ")") if R31 else ("3.0 (" + CRITERIA28 + ")") if R30 else ("2.9 (" + CRITERIA28 + ")") if R29 else "2.8 (criteria_28.md, owner-approved 2026-12-11)" if R28 else "2.6.4" if R261 else "2.5.4"
 if R28:    # criteria_28.md U0: cave_26d8044a = a copy of the trial's firmware/out/cave (src/ = its firmware/cave)
   _CAVE, _CSHA = "cave_26d8044a", CAVE_28_SHA
   _WP6 = "wp6_review_28_317d12ad"
@@ -138,6 +231,13 @@ OUT = os.path.abspath(os.environ.get("WP8_OUT", os.path.join(HERE, "out")))   # 
 # the cave: `firmware/build.sh cave` (src/ = firmware/cave), checked against CAVE_29_SHA below (research pin cave_f4a8a6fa)
 CAVE_IN = os.environ.get("WP8_CAVE_DIR", os.path.join(FW, "out", "cave"))
 CAVE_SHA = os.environ.get("WP8_CAVE_SHA256", _CSHA)
+if R30 and CAVE_SHA == "f4a8a6fa611829782abcdda539e9a0df8e7c51b96190a022ce56d6752ef44c35":
+  raise SystemExit("cave f4a8a6fa is the 2.9 cave: not evaluated under the 3.0 profile")
+if R32 and CAVE_SHA in ("1b70b75d3a7af49b20468e77f957119013fd902b98296f11e8497d67da042aaf",
+                        "fa802330a07518d87ca82108044c4f8934a6c9418b9ab8d213480a55c8b5f8b0"):
+  raise SystemExit(f"cave {CAVE_SHA[:8]} is the 3.1 cave or the 3.2 cave before P1: not evaluated under the 3.2 profile")
+if R31 and CAVE_SHA == "a65aac45a9ea76b8dcece29061f166ce069178d651b1a4710a59c4422b055871":
+  raise SystemExit("cave a65aac45 is the 3.0 cave: not evaluated under the 3.1 profile")
 if R29 and CAVE_SHA == "26d8044ae43fb341f372aab512f4eab96ebf1e4bb0cfcfd1672e9a248536ae31":
   raise SystemExit("cave 26d8044a is the 2.8 cave: not evaluated under the 2.9 profile")
 if R28 and CAVE_SHA in (CAVE_28R4_SHA, CAVE_264_SHA):
@@ -188,8 +288,15 @@ if R261:   # proof/criteria_264_restatement.md T1 (the 2.6.3 T1 run set, pins fo
 if R28:    # criteria_28.md U1/U2: the 2.6.4 run set with the 2.8 pins
   PRIMARY = "cal_target_r9b"   # owner approval 2026-12-10 (spec30 confirmed_cals.DECISION_28)
   FULL = tuple(re.findall(r'^  "(cal_target_r9\w*)": DECISION', _DEC[:_DEC.index("\n}")], re.M))
-  NEG_DIR = os.environ.get("WP8_NEG_DIR", os.path.join(HERE, "out", "neg29" if R29 else "neg28"))
-  STACK_WINDOW = os.path.join(HERE, "stack_window_29.json" if R29 else "stack_window_28.json")
+  if R31:
+    # 3.1: the release calibration cal_target_r9c is owner-confirmed since 2026-12-14 (DECISION_31), so it is in FULL.
+    # WP8_FULL_PROPOSED=NAME (a comma list) gives an unconfirmed calibration the full set for a run made before its
+    # confirmation; evaluate.py writes no stamp for a calibration that is not in confirmed_cals.DECISIONS.
+    CONFIRMED_CALS = FULL
+    PROPOSED_FULL = tuple(c for c in os.environ.get("WP8_FULL_PROPOSED", "").split(",") if c)
+    FULL = FULL + tuple(c for c in PROPOSED_FULL if c not in FULL)
+  NEG_DIR = os.environ.get("WP8_NEG_DIR", os.path.join(HERE, "out", "neg32" if R32 else "neg31" if R31 else "neg30" if R30 else "neg29" if R29 else "neg28"))
+  STACK_WINDOW = os.path.join(HERE, "stack_window_32.json" if R32 else "stack_window_31.json" if R31 else "stack_window_30.json" if R30 else "stack_window_29.json" if R29 else "stack_window_28.json")
   # the harness: firmware/emu (research: the trial's firmware/emu, equal file for file to the WP6 review pin's emu/)
   FWE = os.environ.get("WP8_FWE", os.path.join(FW, "emu"))
   # the stock-image runs: stock263's were made by the fast emulator and cross-checked under the 2.6.4 image only; the
@@ -201,6 +308,10 @@ if R28:    # criteria_28.md U1/U2: the 2.6.4 run set with the 2.8 pins
   # not in this repository. Set EPS_STUDY_DIR to a copy of the research study folder to run 8.10; without it the job
   # is not listed and 8.10 reports its outputs missing (no stamp).
   STUDY28 = os.environ.get("EPS_STUDY_DIR", "")
+  # 8.11 (revision 3.1, criteria_31_PROPOSED.md): the dropout tests D1-D4 (research: v51_2026-12-14/dropout; they read
+  # private drive logs and the study mirror). Without EPS_DROPOUT_DIR the jobs are not listed and 8.11 reports its
+  # outputs missing (no stamp).
+  DROPOUT31 = os.environ.get("EPS_DROPOUT_DIR", "") if R31 else ""
 # 2.5 scenarios (firmware/emu/run25.sh arguments, drive 279): name -> loop.py extra args, duration
 DURS, DURL = 52, 58
 SCEN25 = {
@@ -246,6 +357,59 @@ def sha(b):
   return hashlib.sha256(b).hexdigest()
 
 
+# Revision 3.1: a deadline for every subprocess, seconds. Each is 3 x the longest run of its kind in the V5 suite of
+# 2026-12-14 (proof/out/<24c06ac3>/logs/*.rc.json, neg_cache/*/run.rc.json, bare_*/*.rc.json, s28 file times), rounded
+# up; the emulator jobs of that run were on the fast emulator, so on the canonical one (1.6-1.9 x slower on
+# whole-firmware runs, emu_fast/README.txt) they get CANON_SCALE more. WP8_TIMEOUT_SCALE multiplies all of them.
+TIMEOUTS = [            # (job name prefix, seconds, an emulator job); first match wins
+  ("stock_", 240, False),         # 80 s, canonical in that run
+  ("bootacc", 1050, False),       # 341 s, canonical in that run
+  ("s28_studies", 9000, False),   # 1037 s in V5, 1744 s in the loaded 3.1 dry run; run_s28.sh has a deadline per study
+  ("dropout_d", 5400, False),     # D1-D4 took 120-220 s each alone on 10 cores (2026-12-14); since 2026-12-15 D1 has
+                                  # 15 drives and D2 / D4 half as many runs again, and each test's 10 workers share the
+                                  # machine with 7 other jobs at --jobs 8
+  ("bare_ticks", 2600, True),     # 860 s
+  ("bare_unit", 2300, True),      # 758 s
+  ("bare_seed_unit", 800, True),  # 256 s
+  ("bare_cost", 1450, True),      # 475 s
+  ("p3_", 650, True),             # 207 s
+  ("neg_", 3900, True),           # 1291 s for a whole mutant; applied to each ladder step
+  ("negcov_", 2250, True),        # 749 s; applied to each corpus
+]
+T_BUILD, T_TOOL, T_NEGCAL = 1800, 600, 3900   # the builder (and its negative-control builds), objdump, one LC run
+CANON_SCALE = 2.0
+TIMEOUT_SCALE = float(os.environ.get("WP8_TIMEOUT_SCALE", "1"))
+FAILED = {}             # job or step name -> "FAILED(timeout)" / "FAILED(exit N)", in the order they failed
+HB = None               # the heartbeat (run_to.Heartbeat), set by main()
+
+
+def deadline(name, emu_job=None):
+  """Seconds a job may take. emu_job: None = from the table."""
+  for pre, t, emu in TIMEOUTS:
+    if name.startswith(pre):
+      break
+  else:
+    t, emu = T_BUILD, False
+  emu = emu if emu_job is None else emu_job
+  return t * TIMEOUT_SCALE * (CANON_SCALE if emu and EMU["mode"] != "fast" else 1.0)
+
+
+def run_step(name, argv, timeout, **kw):
+  """One subprocess of the suite with its deadline; a timeout is recorded under `name` and reported, never raised.
+  Returns the exit code (run_to.TIMEOUT_RC on a timeout)."""
+  if HB:
+    HB.begin(name)
+  try:
+    rc, timed_out = RT.run(argv, timeout, **kw)
+  finally:
+    if HB:
+      HB.end(name)
+  if timed_out:
+    FAILED[name] = "FAILED(timeout)"
+    print(f"{time.strftime('%H:%M:%S')} {name}: FAILED(timeout) after {timeout:.0f} s", flush=True)
+  return rc
+
+
 def env():
   if R28:   # the 2.8 spec reads REV27; run_boot.sh's loop runs use the 2.8 harness
     return dict(os.environ, EPS_SPEC_DIR=SPEC, PYTHONDONTWRITEBYTECODE="1", REV27="1", BOOT_FWE=FWE, PY=sys.executable)
@@ -254,15 +418,17 @@ def env():
 
 def build(cal, out, cwd=None):
   shutil.rmtree(out, ignore_errors=True)
-  p = subprocess.run([sys.executable, "-I", "-B", os.path.join(BUILDER, "build_m1.py"), "--cave-dir", CAVE_IN,
-                      "--cave-sha256", CAVE_SHA, "--wp6-review", WP6_REVIEW, "--cal", cal, "--test", "--out", out,
-                      "--spec", SPEC], capture_output=True, text=True, env=env(), cwd=cwd)
-  open(out + ".log", "w").write(p.stdout + p.stderr)
-  if p.returncode:
-    raise SystemExit(f"builder failed ({p.returncode}): {p.stderr.strip().splitlines()[-1:]}")
+  rc, so, se, timed_out = RT.run_capture([sys.executable, "-I", "-B", os.path.join(BUILDER, "build_m1.py"), "--cave-dir", CAVE_IN,
+                                          "--cave-sha256", CAVE_SHA, "--wp6-review", WP6_REVIEW, "--cal", cal, "--test", "--out", out,
+                                          "--spec", SPEC], T_BUILD * TIMEOUT_SCALE, env=env(), cwd=cwd)
+  open(out + ".log", "w").write(so + se)
+  if timed_out:
+    raise SystemExit(f"builder: FAILED(timeout) after {T_BUILD * TIMEOUT_SCALE:.0f} s (nothing can run without the image)")
+  if rc:
+    raise SystemExit(f"builder failed ({rc}): {se.strip().splitlines()[-1:]}")
   img = [f for f in os.listdir(out) if f.endswith(".bin")]
   assert len(img) == 1 and img[0].startswith("TEST-ONLY-NOT-FOR-CAR_"), img
-  return os.path.join(out, img[0]), p.stdout + p.stderr
+  return os.path.join(out, img[0]), so + se
 
 
 def prepare(cal, force):
@@ -295,7 +461,9 @@ def prepare(cal, force):
     for f in ("cave.nm", "cave.elf"):
       shutil.copyfile(os.path.join(CAVE_IN, f), os.path.join(cd, f))
     with open(os.path.join(cd, "cave.dis.tmp"), "w") as f:
-      subprocess.run([TC + "objdump", "-d", "-z", os.path.join(cd, "cave.elf")], check=True, stdout=f)
+      rc, timed_out = RT.run([TC + "objdump", "-d", "-z", os.path.join(cd, "cave.elf")], T_TOOL * TIMEOUT_SCALE, stdout=f)
+    if rc:
+      raise SystemExit(f"objdump of the cave: {'FAILED(timeout)' if timed_out else f'exit {rc}'}")
     os.replace(os.path.join(cd, "cave.dis.tmp"), os.path.join(cd, "cave.dis"))
   if open(os.path.join(cd, "cave.bin"), "rb").read() != ext:
     raise SystemExit(f"{cd}/cave.bin is not the cave in the image")
@@ -419,8 +587,15 @@ def jobs(D, cal, meta):
   # ---- 8.10 (revision 2.8 only, criteria_28.md): the self-check and hand-rule studies on the spec ----
   if R28 and STUDY28:
     s28 = os.path.join(D, "s28")
-    add("s28_studies", ["bash", os.path.join(HERE, "run_s28.sh"), STUDY28, SPEC, s28], os.path.join(s28, "done"), cwd=HERE,
-        log=os.path.join(D, "logs", "s28_studies.log"))
+    add("s28_studies", ["bash", os.path.join(HERE, "run_s28.sh"), STUDY28, SPEC, s28] + ([cal] if R31 else []),
+        os.path.join(s28, "done"), cwd=HERE, log=os.path.join(D, "logs", "s28_studies.log"))
+  # ---- 8.11 (revision 3.1, criteria_31_PROPOSED.md): the dropout tests D1-D4 on the spec, each its own job; the test's
+  # whole output is the job's log, its last line the verdict evaluate.py reads (proof/run_dropout.sh)
+  if R31 and DROPOUT31:
+    dd = os.path.join(D, "dropout")
+    for k, t in enumerate(("t1_logged.py", "t2_override.py", "t3_wrong_eps.py", "t4_plans.py"), 1):
+      add(f"dropout_d{k}", ["bash", os.path.join(HERE, "run_dropout.sh"), DROPOUT31, SPEC, cal, t, os.path.join(dd, f"d{k}.txt")],
+          os.path.join(dd, f"d{k}.txt"), cwd=HERE)
   # ---- 8.2 bare core (shared by cave bytes) and mutants ----
   bare = bare_dir(meta)
   add("bare_ticks", py + ["ticks.py", cd, "--json", os.path.join(bare, "ticks.json")], os.path.join(bare, "ticks.json"),
@@ -501,8 +676,10 @@ def run_cov(pd, log, cwd, env_):
   pcs = set()
   with open(log, "w") as f:
     for lv, argv in steps:
-      rc = subprocess.run(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, env=env_).returncode
+      rc = run_step(f"negcov_plain[{lv}]", argv, deadline("negcov_"), cwd=cwd, stdout=f, stderr=subprocess.STDOUT, env=env_)
       res["levels"][lv] = rc
+      if rc == RT.TIMEOUT_RC:      # no coverage file to keep: the job fails, cov.json is not written
+        return rc
       os.replace(os.path.join(pd, "ticks_executed_pcs.txt"), os.path.join(pd, f"cov_{lv}.txt"))
       pcs |= NCV.read_pcs(os.path.join(pd, f"cov_{lv}.txt"))
   res["pcs"] = sorted(pcs)
@@ -516,10 +693,8 @@ LC = ["--rand", "6", "--len", "400", "--rand22", "3", "--len22", "1500", "--rand
       "--fam24", "gaps,pathb,slow,calflip,exits", "--rand25", "0", "--rand26", "0"]
 
 
-def negcal(D, workers):
-  """M2 per image: the coverage condition, then level LC (ticks_imgcal.py) for every mutant whose changed bytes touch
-  a cave PC this image executed and the shared ladder did not, and always for the listed equivalent mutants. Writes
-  D/negcal/index.json."""
+def negcal_plan(D):
+  """M2 per image, the coverage condition: (index record, the mutants that need level LC). Reads only; runs nothing."""
   meta = json.load(open(os.path.join(D, "meta.json")))
   plain = open(os.path.join(NEG_DIR, "_plain", "cave.bin"), "rb").read()
   pd, _ = plain_cov_dir()
@@ -542,29 +717,59 @@ def negcal(D, workers):
             or NCV.affected(os.path.join(NEG_DIR, v), os.path.join(NEG_DIR, "_plain"), uncovered)):
       todo.append(v)
   idx["affected"] = todo
+  return idx, todo
+
+
+def negcal_key(D, v):
+  """What a level LC verdict depends on (tooling, 2026-12-15): the M2 key components of the mutant (its cave, the spec
+  tree, the harness, the emulator) with the LC argv as the ladder, and the image. A stored LC verdict is reused only
+  under the same key, so a verdict made before a spec, harness or emulator change is rerun, never read."""
+  comp = NCV.components(os.path.join(NEG_DIR, v), SPEC, harness_dir(), LC, emulator_version())
+  comp["ladder"] = {"LC": ["ticks_imgcal.py"] + list(LC)}
+  comp["image_sha256"] = sha(open(os.path.join(D, "image.bin"), "rb").read())
+  return comp
+
+
+def negcal_one(D, v):
+  """Level LC for one mutant on the image's calibration: (mutant, its LC record). The record is D/negcal/<v>/verdict.json;
+  one that exists under the same key (negcal_key) is returned without a run."""
   fast = EMU["mode"] == "fast"
   img = os.path.join(D, "image.bin")
+  nd = os.path.join(D, "negcal", v)
+  vj = os.path.join(nd, "verdict.json")
+  kc = negcal_key(D, v)
+  if os.path.exists(vj):
+    old = json.load(open(vj))
+    if old.get("key_components") == kc:
+      return v, old
+    stale = f"{nd}.stale-{time.strftime('%Y%m%d-%H%M%S')}"     # made under another spec / harness / emulator: kept aside
+    os.replace(nd, stale)
+    print(f"{time.strftime('%H:%M:%S')} negcal {v}: stored LC verdict is under another key, moved to {stale}; rerun", flush=True)
+  shutil.rmtree(nd, ignore_errors=True)
+  os.makedirs(nd)
+  for f in ("cave.bin", "cave.nm", "cave.elf", "cave.dis"):
+    if os.path.isfile(os.path.join(NEG_DIR, v, f)):
+      shutil.copyfile(os.path.join(NEG_DIR, v, f), os.path.join(nd, f))
+  argv = [sys.executable, "-I", os.path.join(HERE, "ticks_imgcal.py"), img, "--", nd] + LC + [
+          "--json", os.path.join(nd, "vs_spec_LC.json")]
+  with open(os.path.join(nd, "run.log"), "w") as f:
+    rc = run_step(f"negcal_{v[4:]}[LC]", argv, T_NEGCAL * TIMEOUT_SCALE * (1.0 if fast else CANON_SCALE),
+                  cwd=XC.FAST_FWE if fast else FWE, stdout=f, stderr=subprocess.STDOUT, env=emu_env(fast))
+  r = {"LC": rc, "caught_LC": rc == 1, "emu": emulator_version(), "argv": argv, "key_components": kc}
+  if rc == RT.TIMEOUT_RC:        # no verdict is stored: the mutant stays "not run" for evaluate.py and for a rerun
+    return v, dict(r, timeout=True)
+  json.dump(r, open(vj + ".tmp", "w"))
+  os.replace(vj + ".tmp", vj)
+  return v, r
 
-  def one(v):
-    nd = os.path.join(D, "negcal", v)
-    vj = os.path.join(nd, "verdict.json")
-    if os.path.exists(vj):
-      return v, json.load(open(vj))
-    shutil.rmtree(nd, ignore_errors=True)
-    os.makedirs(nd)
-    for f in ("cave.bin", "cave.nm", "cave.elf", "cave.dis"):
-      if os.path.isfile(os.path.join(NEG_DIR, v, f)):
-        shutil.copyfile(os.path.join(NEG_DIR, v, f), os.path.join(nd, f))
-    argv = [sys.executable, "-I", os.path.join(HERE, "ticks_imgcal.py"), img, "--", nd] + LC + [
-            "--json", os.path.join(nd, "vs_spec_LC.json")]
-    with open(os.path.join(nd, "run.log"), "w") as f:
-      rc = subprocess.run(argv, cwd=XC.FAST_FWE if fast else FWE, stdout=f, stderr=subprocess.STDOUT,
-                          env=emu_env(fast)).returncode
-    r = {"LC": rc, "caught_LC": rc == 1, "emu": emulator_version(), "argv": argv}
-    json.dump(r, open(vj, "w"))
-    return v, r
+
+def negcal(D, workers):
+  """M2 per image: the coverage condition, then level LC (ticks_imgcal.py) for every mutant whose changed bytes touch
+  a cave PC this image executed and the shared ladder did not, and always for the listed equivalent mutants. Writes
+  D/negcal/index.json."""
+  idx, todo = negcal_plan(D)
   with cf.ThreadPoolExecutor(max(1, workers)) as ex:
-    idx["per_mutant_LC"] = dict(ex.map(one, todo))
+    idx["per_mutant_LC"] = dict(ex.map(lambda v: negcal_one(D, v), todo))
   os.makedirs(os.path.join(D, "negcal"), exist_ok=True)
   json.dump(idx, open(os.path.join(D, "negcal", "index.json"), "w"), indent=1)
   return idx
@@ -591,10 +796,13 @@ def stage_neg86(D):
     return
   os.makedirs(nd, exist_ok=True)
   with open(os.path.join(nd, "build.log"), "w") as f:
-    subprocess.run(["bash", os.path.join(HERE, "build_neg.sh"), os.path.join(CAVE_IN, "src"), os.path.join(HERE, "neg86.py"),
-                    NEG86, ncd], check=True, env=env(), stdout=f, stderr=subprocess.STDOUT)
-    subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "neg86.py"), "image", os.path.join(D, "image.bin"), ncd,
-                    nimg], check=True, env=env(), stdout=f, stderr=subprocess.STDOUT)
+    for what, argv in (("stage_neg86[cave]", ["bash", os.path.join(HERE, "build_neg.sh"), os.path.join(CAVE_IN, "src"),
+                                              os.path.join(HERE, "neg86.py"), NEG86, ncd]),
+                       ("stage_neg86[image]", [sys.executable, "-I", "-B", os.path.join(HERE, "neg86.py"), "image",
+                                               os.path.join(D, "image.bin"), ncd, nimg])):
+      rc = run_step(what, argv, T_TOOL * TIMEOUT_SCALE, env=env(), stdout=f, stderr=subprocess.STDOUT)
+      if rc:      # the A86 negative-control image is an input of the job list: without it the suite cannot go on
+        raise SystemExit(f"{what}: {FAILED.get(what, f'exit {rc}')} (see {os.path.join(nd, 'build.log')})")
 
 
 def stage_variants(D):
@@ -603,8 +811,11 @@ def stage_variants(D):
   if os.path.isfile(os.path.join(boot, "TEST-ONLY-NOT-FOR-CAR_neg_cal_corrupt_resealed.bin")):
     return
   named = [f for f in os.listdir(D) if f.startswith("TEST-ONLY-NOT-FOR-CAR_") and f.endswith(".bin")][0]
-  subprocess.run([sys.executable, "-I", os.path.join(BUILDER, "boot_accept.py"), "variants", os.path.join(D, named), boot],
-                 check=True, env=env(), capture_output=True)
+  rc = run_step("stage_variants", [sys.executable, "-I", os.path.join(BUILDER, "boot_accept.py"), "variants",
+                                   os.path.join(D, named), boot], T_TOOL * TIMEOUT_SCALE, env=env(),
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+  if rc:
+    raise SystemExit(f"stage_variants: {FAILED.get('stage_variants', f'exit {rc}')}")
 
 
 EMU = {"mode": "canonical", "rec": None}   # set by main(): --emu
@@ -624,7 +835,7 @@ def emu_of(j):
   return json.load(open(p)).get("emu") if os.path.exists(p) else None
 
 
-def run_neg(nd, log, cwd=None, env_=None):
+def run_neg(nd, log, cwd=None, env_=None, timeout=None):
   """A mutant against the spec: goldens first (ticks.py exit 1 = some mismatch = caught); if not caught, the firmware
   runner's L3 corpus; if still not caught and the mutant is a seed control, seed_unit --n 2000."""
   cwd = cwd or FWE
@@ -639,10 +850,14 @@ def run_neg(nd, log, cwd=None, env_=None):
   res = {"levels": {}}
   if os.path.exists(os.path.join(nd, "key.json")):     # M2: the key's components travel with the verdict
     res["key_components"] = json.load(open(os.path.join(nd, "key.json")))
+  nm = "neg_" + os.path.basename(nd).split("_k2_")[0][4:]
   with open(log, "w") as f:
     for lv, argv in steps:
-      rc = subprocess.run(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, env=env_).returncode
+      rc = run_step(f"{nm}[{lv}]", argv, timeout if timeout is not None else deadline("neg_"), cwd=cwd, stdout=f,
+                    stderr=subprocess.STDOUT, env=env_)
       res["levels"][lv] = rc
+      if rc == RT.TIMEOUT_RC:      # a ladder step that did not finish is not a verdict: nothing is stored, the mutant
+        return rc                  # stays "not run" (evaluate.py fails 8.2 on it) and a rerun starts it again
       if rc == 1:
         res["caught_at"] = lv
         break
@@ -651,10 +866,60 @@ def run_neg(nd, log, cwd=None, env_=None):
   return 0
 
 
+def stock_key(argv):
+  """What a shared stock-image run depends on (tooling, 2026-12-15): the stock image, the spec identity the harness
+  stamps into the pickle (cavemu.SPEC_ID: consts.py and angle_ref_mazda.py), the harness, the emulator and the argv.
+  Kept beside the output as <name>.key.json; a stock run under another key is set aside and made again, so a run left
+  by an earlier or interrupted suite cannot stand in for this one (the X1 cross-check then compares like with like)."""
+  return {"stock_image_sha256": sha(open(STOCK, "rb").read()),
+          "spec_id": {f: sha(open(os.path.join(SPEC, f), "rb").read()) for f in ("consts.py", "angle_ref_mazda.py")},
+          "harness_sha256": NCV.tree_sha(harness_dir(), (".py",)), "emulator": emulator_version(), "argv": argv}
+
+
+def stale_reason(j):
+  """Why an existing output of job j must not count as done, or None. Never a judgement of the result: only whether the
+  file is the finished output of this job under this run's inputs."""
+  name, argv, cwd, out, log = j
+  rcp = log[:-4] + ".rc.json"
+  if not os.path.exists(rcp):
+    return "no run record beside it (its run was interrupted before it finished)"
+  try:
+    rc = json.load(open(rcp))
+  except ValueError:
+    return "its run record is not readable"
+  if rc.get("timeout"):
+    return "its run record says FAILED(timeout)"
+  if name.startswith("stock_"):
+    kp = out[:-4] + ".key.json"
+    key = stock_key(argv)
+    if os.path.exists(kp):
+      if json.load(open(kp)) != key:
+        return "made under another key (stock image, spec identity, harness, emulator or argv changed)"
+    else:      # a run from before the key file: accepted only if its own records show this run's inputs, then keyed
+      import pickle
+      try:
+        r = pickle.load(open(out, "rb"))
+      except Exception:
+        return "not a readable pickle"
+      sid = r.get("spec_id") or {}
+      if (rc.get("argv") != argv or rc.get("emu") != (EMU["rec"]["build_id"] if EMU["mode"] == "fast" else "canonical")
+              or r.get("img_sha256") != key["stock_image_sha256"]
+              or sid.get("consts_sha256") != key["spec_id"]["consts.py"]
+              or sid.get("angle_ref_sha256") != key["spec_id"]["angle_ref_mazda.py"]):
+        return "made under another stock image, spec identity, emulator or argv (no key file; its own records differ)"
+      json.dump(key, open(kp, "w"), indent=1)
+  return None
+
+
 def run_job(j, force):
   name, argv, cwd, out, log = j
   if os.path.exists(out) and not force:
-    return name, "skipped (exists)", 0.0
+    why = stale_reason(j)
+    if why is None:
+      return name, "skipped (exists)", 0.0
+    aside = f"{out}.stale-{time.strftime('%Y%m%d-%H%M%S')}"
+    os.replace(out, aside)
+    print(f"{time.strftime('%H:%M:%S')} {name}: existing output not used: {why}; kept as {aside}; running it again", flush=True)
   if argv[0] == "NEGPREP":
     raise SystemExit(f"{argv[1]} is not prepared: run proof/build_neg29.sh (with EPS_SPEC_DIR set) first (it builds every mutant of the pinned "
                      "neg_apply and _plain from the pinned cave sources)")
@@ -662,6 +927,8 @@ def run_job(j, force):
     prep_dir(argv[1])
   os.makedirs(os.path.dirname(out), exist_ok=True)
   os.makedirs(os.path.dirname(log), exist_ok=True)
+  if os.path.exists(log[:-4] + ".rc.json"):      # the record of an earlier run of this job: not this run's
+    os.remove(log[:-4] + ".rc.json")
   t0 = time.time()
   fast = EMU["mode"] == "fast" and (argv[0] in ("NEG", "COV") or cwd == FWE)   # bootacc (cwd builder/) stays canonical
   emu = EMU["rec"]["build_id"] if fast else "canonical"
@@ -671,18 +938,37 @@ def run_job(j, force):
     rc = run_cov(argv[1], log, cwd=XC.FAST_FWE if fast else FWE, env_=emu_env(fast))
   else:
     with open(log, "w") as f:
-      rc = subprocess.run(argv, cwd=XC.FAST_FWE if fast else cwd, stdout=f, stderr=subprocess.STDOUT,
-                          env=emu_env(fast)).returncode
+      rc = run_step(name, argv, deadline(name), cwd=XC.FAST_FWE if fast else cwd, stdout=f, stderr=subprocess.STDOUT,
+                    env=emu_env(fast))
+  timed_out = rc == RT.TIMEOUT_RC and (name in FAILED or any(k.startswith(name + "[") for k in FAILED))
+  if timed_out:
+    FAILED.setdefault(name, "FAILED(timeout)")
+    if os.path.isfile(out):      # a half-written output must not count as done (evaluate.py reads it by path)
+      os.replace(out, out + ".timeout")
+  if name.startswith("stock_") and not timed_out and os.path.isfile(out):
+    json.dump(stock_key(argv), open(out[:-4] + ".key.json", "w"), indent=1)
   json.dump({"rc": rc, "argv": argv, "cwd": cwd, "wall_s": round(time.time() - t0, 1), "emu": emu,
-             "end": time.strftime("%Y-%m-%d %H:%M:%S")}, open(log[:-4] + ".rc.json", "w"))
-  return name, f"exit {rc}", time.time() - t0
+             "timeout": timed_out, "end": time.strftime("%Y-%m-%d %H:%M:%S")}, open(log[:-4] + ".rc.json.tmp", "w"))
+  os.replace(log[:-4] + ".rc.json.tmp", log[:-4] + ".rc.json")     # the run record appears whole or not at all
+  return name, "FAILED(timeout)" if timed_out else f"exit {rc}", time.time() - t0
+
+
+NEG_FIRST = tuple(n for n in os.environ.get("WP8_NEG_FIRST", "").split(",") if n)   # mutants to run before the others
 
 
 def order(name):
-  """Scheduling priority (lower first): the reuse checks, the stock references, then the image's runs by proof."""
-  pri = [("stock_rerun_stock", 0), ("stock_", 1), ("p3_279_m1_good", 2), ("p3_279_neg86_", 3), ("p3_279_sx_", 3), ("p3_279_test_", 3), ("p3_279_m1_", 4),
-         ("p3_279_stop_go_125", 5), ("p3_279_", 6), ("p3_cx5_0_", 7), ("bootacc", 7), ("bare_", 8), ("p3_29a_", 9), ("neg_", 10), ("negcov_", 10)]
-  return next((p for k, p in pri if name.startswith(k)), 11), name
+  """Scheduling priority (lower first): the reuse checks, the stock references, then the image's runs by proof.
+  Tooling, 2026-12-15 (fail fast): the proofs that are quick to settle go before the long mutant ladder: the stress
+  and fault-injection runs (8.5, 8.6) lead the image's runs, the dropout tests (8.11), the studies (8.10), boot
+  acceptance (8.8) and the bare-core runs follow, then the shared ladder's coverage run (level LC waits for it), then
+  the mutants named in WP8_NEG_FIRST (a comma list: those most likely to be missed), then the rest of the ladder."""
+  pri = [("stock_rerun_stock", 0), ("stock_", 1), ("p3_279_m1_good", 2), ("p3_279_stress_", 2.5), ("p3_279_neg86_", 3), ("p3_279_sx_", 3),
+         ("p3_279_test_", 3), ("p3_279_m1_", 4),
+         ("p3_279_stop_go_125", 5), ("p3_279_", 6), ("p3_cx5_0_", 7), ("p3_29a_", 7.5), ("dropout_d", 8), ("bootacc", 8.2), ("s28_studies", 8.4),
+         ("bare_", 9), ("negcov_", 9.5), ("neg_", 11)]
+  if name.startswith("neg_") and name in NEG_FIRST:
+    return 10, name
+  return next((p for k, p in pri if name.startswith(k)), 12), name
 
 
 def main():
@@ -693,33 +979,59 @@ def main():
   ap.add_argument("--only", default="")
   ap.add_argument("--list", action="store_true")
   ap.add_argument("--emu", choices=("canonical", "fast"), default="canonical")
+  # tooling, 2026-12-15: a suite run in stages. --only takes a comma list of prefixes, --skip leaves prefixes out;
+  # --no-xcheck ends a staged (partial) invocation without the X1 cross-check and without writing emulator.json, so
+  # the image has no X1 record until a closing invocation without these options runs the cross-check on the whole job
+  # list (evaluate.py judges X1 from that record only)
+  ap.add_argument("--skip", default="")
+  ap.add_argument("--no-xcheck", action="store_true")
   x = ap.parse_args()
+  RT.install_abort()     # SIGTERM / SIGINT: every running job's process group is killed, nothing more is written
   if x.emu == "fast":   # checked before anything runs: the harness copy, the library and its manifest
     EMU["mode"], EMU["rec"] = "fast", XC.identity(FWE)
     print(f"emulator: FAST build {EMU['rec']['build_id']} (lib sha256 {EMU['rec']['lib_sha256'][:16]}, "
           f"{EMU['rec']['emulator_dir']}); cross-check on the canonical emulator follows the jobs", flush=True)
+  global HB
   D, meta = prepare(x.cal, x.force)
+  # revision 3.1: the heartbeat, one line a period with every running job and its elapsed time (and, for the 8.10
+  # studies, the study run_s28.sh is on)
+  def _s28_step(n):
+    try:
+      nm, t0 = open(os.path.join(D, "s28", "current")).read().split()
+      return f" (study {nm} {time.time() - float(t0):.0f} s)" if n == "s28_studies" else ""
+    except (OSError, ValueError):
+      return ""
+  if not x.list:
+    HB = RT.Heartbeat(os.path.join(D, "logs", "heartbeat.log"), extra=_s28_step).start()
+    print(f"heartbeat: {HB.path} (every {HB.period:.0f} s)", flush=True)
   print(f"spec {SPEC} consts.py sha256 {meta['consts_sha256']}")
   print(f"image {meta['image_sha256']} -> {D}", flush=True)
   if not meta["cave_extracted_equals_input"]:
     raise SystemExit("cave bytes in the image differ from the builder's input cave.bin")
   stage_variants(D)
   stage_neg86(D)
-  J = sorted((j for j in jobs(D, x.cal, meta) if j[0].startswith(x.only)), key=lambda j: order(j[0]))
+  only, skip = tuple(x.only.split(",")), tuple(p for p in x.skip.split(",") if p)
+  J = sorted((j for j in jobs(D, x.cal, meta) if j[0].startswith(only) and not (skip and j[0].startswith(skip))),
+             key=lambda j: order(j[0]))
+  partial = bool(x.only or skip)
   if x.list:
     for j in J:
       print(j[0], "done" if os.path.exists(j[3]) else "todo")
     return
+  HB.total = len(J)
   with cf.ThreadPoolExecutor(x.jobs) as ex:
     futs = [ex.submit(run_job, j, x.force) for j in J]
     for f in cf.as_completed(futs):
       n, st, dt = f.result()
       print(f"{time.strftime('%H:%M:%S')} {n}: {st} ({dt:.0f} s)", flush=True)
-  if not x.only:   # amendment M2: per-image coverage condition and level LC (needs the p3 runs and negcov_plain)
+  if not partial:   # amendment M2: per-image coverage condition and level LC (needs the p3 runs and negcov_plain)
     idx = negcal(D, x.jobs)
     print(f"M2: cave equals plain build {idx['cave_equals_plain']}; image cave PCs {idx['image_pcs']}, shared ladder "
           f"{idx['shared_pcs']}, uncovered {len(idx['uncovered_pcs'])}; level LC run for {idx['affected']}", flush=True)
-  if EMU["mode"] == "fast":
+  if EMU["mode"] == "fast" and x.no_xcheck:
+    print("staged invocation (--no-xcheck): no X1 cross-check and no emulator.json from this invocation; the closing "
+          "invocation (no --only / --skip / --no-xcheck) runs it", flush=True)
+  elif EMU["mode"] == "fast":
     # amendment X1: the cross-check (fast and canonical re-runs of a fixed job set, compared byte for byte). It runs
     # one job at a time (each job is one fast and one canonical process). Any difference fails the whole run.
     ok, res = XC.run(D, J, EMU["rec"], FWE, emu_env(False), run_neg, emu_of,
@@ -733,6 +1045,26 @@ def main():
                        f"(see {os.path.join(D, 'xcheck', 'xcheck.json')}); this run is not evidence")
     print(f"cross-check: {len(res['jobs'])} jobs identical on the canonical emulator "
           f"({res['fraction']['whole_firmware_selected']}/{res['fraction']['whole_firmware_jobs']} whole-firmware jobs)")
+  finish(D, J)
+
+
+def finish(D, J):
+  """Revision 3.1: the suite's own summary, always reached: every job that failed on its deadline, by name. Exit 3
+  when there is one (run_all.sh still runs evaluate.py, which fails the proofs whose runs are missing)."""
+  if HB:
+    HB.stop()
+  todo = [j[0] for j in J if not os.path.exists(j[3])]
+  summ = {"jobs": len(J), "failed": dict(FAILED), "outputs_missing": todo, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+          "timeout_scale": TIMEOUT_SCALE, "emulator": EMU["mode"]}
+  json.dump(summ, open(os.path.join(D, "suite_summary.json"), "w"), indent=1)
+  print(f"suite: {len(J)} jobs, {len(FAILED)} failed on a deadline, {len(todo)} without an output", flush=True)
+  for n, why in FAILED.items():
+    print(f"  {n}: {why}", flush=True)
+  for n in todo:
+    if n not in FAILED:
+      print(f"  {n}: no output (see its log)", flush=True)
+  if FAILED:
+    sys.exit(3)
 
 
 if __name__ == "__main__":

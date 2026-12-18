@@ -71,7 +71,7 @@ if _bid and int(_bid.group(1), 0) >= 0x0C:
   _r28 = (int(_bid.group(1), 0) == 0x10 and _cv is not None and int(_cv.group(1)) == 12
           and _re.search(r"^R_TRACK_FAULT = 15\b", _ct, _re.M) and _re.search(r"^GATE_TOL16 = 36\b", _ct, _re.M))
   # revision 2.9 (proof/criteria_29.md): BUILD 0x11 with the 2.8 key plus REV29 reads stack_window_29.json
-  _r29 = (int(_bid.group(1), 0) in (0x11, 0x12) and _cv is not None and int(_cv.group(1)) == 12
+  _r29 = (int(_bid.group(1), 0) in (0x11, 0x12, 0x13, 0x14) and _cv is not None and int(_cv.group(1)) == 12
           and _re.search(r"^R_TRACK_FAULT = 15\b", _ct, _re.M) and _re.search(r"^GATE_TOL16 = 36\b", _ct, _re.M)
           and _re.search(r"^REV29 = True\b", _ct, _re.M))
   _r28 = _r28 or _r29
@@ -80,7 +80,10 @@ if _bid and int(_bid.group(1), 0) >= 0x0C:
     raise SystemExit("build 12 means spec 2.6.4 (CAL_VERSION 8, the w_op FIR, FF_CLAMP_AUTH, SLEW_MON); 2.6.3, 2.6.2, "
                      "2.6.1 and 2.6.0 are superseded")
   _sw = _json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                      "stack_window_29.json" if _r29 else "stack_window_28.json" if _r28 else "stack_window_264.json")))
+                                      # revision 3.1: each build its own window (the V5 tree read the 2.9 file, D 372,
+                                      # under BUILD 0x12 too, whose measured D is 376: stack_window_30.json)
+                                      {0x14: "stack_window_32.json", 0x13: "stack_window_31.json", 0x12: "stack_window_30.json"}.get(int(_bid.group(1), 0), "stack_window_29.json")
+                                      if _r29 else "stack_window_28.json" if _r28 else "stack_window_264.json")))
   assert _sw["entry_sp"] == hex(ENTRY_SP)
   WIN_LO = ENTRY_SP - _sw["depth"]
 ISO_S = 0.0055                                # > one 4 ms tick plus jitter

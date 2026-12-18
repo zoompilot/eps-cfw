@@ -186,6 +186,68 @@ def part_ck(EV, R, G, SR, SG, cls, k=K):
           "ok": ok}
 
 
+def part_a_free(RF, GF, k=K):
+  """Revision 3.1, part (a) by the bounded rule (owner ruling 2026-12-15, proof/ruling_2026-12-15_a86a_l6.md): the
+  free-cave refuse / good pair judged as (cK) judges the timed pair, from the pair's own files (the free pair has no
+  side records):
+    - the two runs have the same cave calls, tick for tick;
+    - every row where 0x5038 differs is the tick of a cave call whose slot differs too (0x5038 is stock's output of
+      that call's slot: a 0x5038 difference with equal slots is not traced);
+    - every call whose slot differs lies within K calls after (or on) a call with a differing cave-read input; a call
+      that reads back the difference (MOTOR_CMD the tick after) is such a read;
+    - both runs equal the spec on every call (loop.py's own reference, fed each run's own state and reads: mismatch
+      0 and no call with an error), which is "given by each run's own entry state and reads through the spec".
+  Exact equality stays in the result as information (rows_5038_differ)."""
+  cr, cg = RF["calls"], GF["calls"]
+  n = min(len(RF["log"]), len(GF["log"]))
+  rows = [t for t in range(n) if RF["log"][t][5] != GF["log"][t][5]]
+  same_calls = len(cr) == len(cg) and all(a["tick"] == b["tick"] for a, b in zip(cr, cg))
+  out = {"rule": "revision 3.1 (ruling 2026-12-15): every free-cave slot or 0x5038 difference is on a cave call "
+                 "within K calls of a differing cave-read input, a 0x5038 difference only with its call's slot "
+                 "difference; both runs equal the spec on every call",
+         "K": k, "rows": (len(RF["log"]), len(GF["log"])), "rows_5038_differ": len(rows),
+         "exact_equality(info)": len(RF["log"]) == len(GF["log"]) and not rows,
+         "first(t,refuse,good)": [(round(RF["log"][t][0], 4), RF["log"][t][5], GF["log"][t][5]) for t in rows[:6]],
+         "same_call_ticks": same_calls, "spec_mismatch(refuse_free,good_free)": (RF["mismatch"], GF["mismatch"])}
+  if not same_calls:
+    return dict(out, ok=False, why="the two free-cave runs do not have the same cave calls")
+  nc = len(cr)
+  rds = [i for i in range(nc) if cr[i]["inputs"] != cg[i]["inputs"]]
+  rset = set(rds)
+  tick2i = {c["tick"]: i for i, c in enumerate(cr)}
+  slot_d = {i for i in range(nc) if cr[i]["slot"] != cg[i]["slot"]}
+  untraced, items = [], []
+  for t in rows:
+    i = tick2i.get(t)
+    if i is None or i not in slot_d:
+      untraced.append({"row": t, "t": round(RF["log"][t][0], 4), "5038(refuse,good)": (RF["log"][t][5], GF["log"][t][5]),
+                       "why": "0x5038 differs on a tick with no cave call" if i is None
+                              else "0x5038 differs on a call whose slot is equal in both runs"})
+  for i in sorted(slot_d):
+    reads = [j for j in range(i - k + 1, i + 1) if j in rset]
+    errs = bool(cr[i].get("errs")) or bool(cg[i].get("errs"))
+    t = cr[i]["tick"]
+    items.append({"call": i, "tick": t, "slot(refuse,good)": (cr[i]["slot"], cg[i]["slot"]),
+                  "5038(refuse,good)": (RF["log"][t][5], GF["log"][t][5]) if t < n else None,
+                  "differing_reads_in_window(calls)": reads,
+                  "calls_since_last_differing_read": (i - reads[-1]) if reads else None,
+                  "refusal_active(refuse run)": bool(cr[i].get("refused_injected")),
+                  "ok": bool(reads) and not errs,
+                  **({} if reads and not errs else
+                     {"why": "no differing cave-read input within the last K calls" if not reads
+                      else "a run differs from the spec on this call"})})
+  mm = (RF["mismatch"], GF["mismatch"])
+  ok = (len(RF["log"]) == len(GF["log"]) and not untraced and all(x["ok"] for x in items) and mm == (0, 0)
+        and not any(c.get("errs") for c in cr) and not any(c.get("errs") for c in cg))
+  out.update({"calls": nc, "calls_with_differing_read": len(rds), "calls_slot_differ": len(slot_d),
+              "untraced_rows": untraced[:20], "untraced_rows_n": len(untraced), "items": items[:40],
+              "items_failing": sum(1 for x in items if not x["ok"]),
+              "largest_slot_difference": max((abs(x["slot(refuse,good)"][0] - x["slot(refuse,good)"][1]) for x in items), default=0),
+              "largest_calls_since_read": max((x["calls_since_last_differing_read"] or 0 for x in items), default=0),
+              "ok": ok})
+  return out
+
+
 # ---- negative controls ---------------------------------------------------------------------------------------------
 def replay(EV, cls, calls, rec, sizes, cal, between=None):
   """Spec replay: each call from the recorded entry block with the control bytes carried from the replay's own block

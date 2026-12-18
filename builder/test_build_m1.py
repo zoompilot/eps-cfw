@@ -36,7 +36,7 @@ CAL = "cal_first_drive"
 # calibrations these tests use fail the 2.8 car rules (fields they never pinned), so under a 2.8 spec the tests that need
 # a confirmed calibration use r9b. Every other spec runs exactly the tests as before.
 _CT = open(os.path.join(SPEC, "consts.py")).read()
-R28 = (re.search(r"^BUILD_ID = 0x1[01]\b", _CT, re.M) is not None and re.search(r"^CAL_VERSION = 12\b", _CT, re.M) is not None
+R28 = (re.search(r"^BUILD_ID = 0x1[01234]\b", _CT, re.M) is not None and re.search(r"^CAL_VERSION = 12\b", _CT, re.M) is not None
        and re.search(r"^R_TRACK_FAULT = 15\b", _CT, re.M) is not None)
 CONF = "cal_target_r9b" if R28 else "cal_fd_r5"      # a confirmed calibration of this spec
 # a car build runs every check, so a for-car refusal is reached only with the optional inputs (README "Inputs"); without
@@ -61,7 +61,7 @@ def cave_decode(cave=CAVE):
   elf = B.S.read_elf(open(os.path.join(cave, "cave.elf"), "rb").read())
   tx = elf["sections"][".text"]
   fs = sorted(v for v in elf["symbols"].values() if tx[0] <= v < tx[0] + tx[1])
-  return blob, elf, fs, B.S.decode_cave(blob, tx[0], tx[0] + tx[1], fs)
+  return blob, elf, fs, B.S.decode_cave(blob, tx[0], tx[0] + tx[1], fs, fixed={13: B.RAM_BLOCK[0]})
 
 
 def images_in(d):
@@ -231,7 +231,7 @@ class Negative(Base):
     for a in cands:
       b2 = bytearray(blob)
       b2[a + 1 - 0x4BB00] = C.BUILD_ID + 1
-      r2 = B.S.decode_cave(bytes(b2), 0x4BB00, 0x4BB00 + elf["sections"][".text"][1], fs)
+      r2 = B.S.decode_cave(bytes(b2), 0x4BB00, 0x4BB00 + elf["sections"][".text"][1], fs, fixed={13: B.RAM_BLOCK[0]})
       if B.S.const_byte_stores(bytes(b2), 0x4BB00, r2, lo, hi, ea) == [C.BUILD_ID + 1]:
         hit = a
         break
@@ -628,6 +628,38 @@ class Negative(Base):
 
 class Positive(Base):
   @needs_full
+  def test_17g_spec_change_list_without_the_transmit_id(self):
+    # revision 3.2: the transmit ID halfword is a stock byte the spec must list; a list without it is refused
+    C = mods()[0]
+    if getattr(C, "TX_ID_SITE", None) is None:
+      self.skipTest("spec before 3.2: no transmit ID site")
+    short = tuple(x for x in C.STOCK_BYTES_CHANGED if x[0] != C.TX_ID_SITE)
+    with mock.patch.object(C, "STOCK_BYTES_CHANGED", short):
+      self.refuse("7.17", self.argv())
+
+  def test_17h_transmit_id_table_not_stock(self):
+    # 2.14: handle 2's entry is not 0x6B2 << 2 (a unit whose table differs), a second pointer to the table, a second
+    # loader of its literal, or the new ID already in the table: refused before anything is written
+    C = mods()[0]
+    if getattr(C, "TX_ID_SITE", None) is None:
+      self.skipTest("spec before 3.2: no transmit ID site")
+    lit = B.TXID_LIT
+    for name, f in (("entry", lambda im: struct.pack_into(">H", im, C.TX_ID_SITE, 0x6B4 << 2)),
+                    ("new ID already listed", lambda im: struct.pack_into(">H", im, C.TX_ID_SITE + 2, C.ADDR_FB_FAST << 2)),
+                    ("second pointer", lambda im: struct.pack_into(">I", im, 0x5FF04, B.TXID_TABLE)),
+                    ("second loader", lambda im: struct.pack_into(">H", im, 0x38D00, 0xD000 | ((lit - (0x38D00 + 4)) // 4)))):
+      with self.subTest(name):
+        p, h = self.stock_variant(f)
+        with mock.patch.object(B, "STOCK_SHA256", h):
+          self.refuse("2.14", self.argv(stock=p))
+
+  def test_17i_spec_transmit_id_disagrees(self):
+    C = mods()[0]
+    if getattr(C, "TX_ID_SITE", None) is None:
+      self.skipTest("spec before 3.2: no transmit ID site")
+    with mock.patch.object(C, "TX_ID_PATCH", (0x21A << 2).to_bytes(2, "big")):
+      self.refuse("2.14", self.argv())
+
   def test_build_and_determinism(self):
     b1 = B.run(self.argv(cal=CONF), log=quiet)
     first = {f: open(os.path.join(self.build_out, f), "rb").read() for f in os.listdir(self.build_out)}
@@ -651,9 +683,12 @@ class Positive(Base):
     self.assertEqual(dj["unattributed"], [])
     self.assertEqual(dj["kind"], "TEST")
     self.assertEqual(dj["confirmed_cals"]["problems"], [])
-    self.assertEqual(sorted({r_["site"] for r_ in dj["changed_runs"]}),
-                     sorted({"software ID", "seed hook literal", "hook literal", "cave code", "cave rodata",
-                             "calibration", "checksum word sum16"}))
+    sites = {"software ID", "seed hook literal", "hook literal", "cave code", "cave rodata", "calibration", "checksum word sum16"}
+    if getattr(mods()[0], "TX_ID_SITE", None) is not None:
+      sites.add("transmit ID")   # revision 3.2
+      C = mods()[0]
+      self.assertEqual(img[C.TX_ID_SITE:C.TX_ID_SITE + 2], C.TX_ID_PATCH)
+    self.assertEqual(sorted({r_["site"] for r_ in dj["changed_runs"]}), sorted(sites))
 
 
 if __name__ == "__main__":
