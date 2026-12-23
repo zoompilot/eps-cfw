@@ -44,10 +44,13 @@ STOCK = open(os.environ.get("EPS_STOCK_IMAGE") or sys.exit("set EPS_STOCK_IMAGE 
 INT_MIN, INT_MAX = -(1 << 31), (1 << 31) - 1
 
 
-def make_image(cave_bin, cal_blob):
+def make_image(cave_bin, cal_blob, cal53=None, cal6=None):
+  """Stock + cave + calibration + hook literals. A V6 cave from cavemu.load_cave also brings regions 2 to 4 with their
+  calibration blocks (cal53, cal6; None: the spec's defaults)."""
   img = bytearray(STOCK)
   img[0x4BB00:0x4BB00 + len(cave_bin)] = cave_bin
   img[C.CAL_ADDR:C.CAL_ADDR + len(cal_blob)] = cal_blob
+  E.place_region2(img, cave_bin, cal53, cal6=cal6)
   for e in E.ENTRIES.values():           # every entry's hook literal (revision 2.5: 0x490CC and 0x48C00)
     struct.pack_into(">I", img, e["hook_literal"], e["org"])
   return bytes(img)

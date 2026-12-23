@@ -73,12 +73,18 @@ def capture_class(base):
   return Cap
 
 
+# V6: the calibration blocks of regions 2 and 3 and the ROM table's variant, the same on both sides (v6_pair.py sets them;
+# None: V5.2, or the spec's defaults)
+CAL53 = CAL6 = ROM_VARIANT = None
+
+
 class Pair:
   def __init__(self, cave_bin, syms, blob, fill, ref_cls, seed_cls=None):
-    self.ref = capture_class(ref_cls)(cal_blob=blob)
+    v6 = {k: v for k, v in (("cal53", CAL53), ("cal6", CAL6), ("rom_variant", ROM_VARIANT)) if v is not None}
+    self.ref = capture_class(ref_cls)(cal_blob=blob, **v6)
     self.seed = (seed_cls or ES.EngageSeed)(self.ref)         # revision 2.5: the seed routine on the same Mem
     self.seed_rec = None
-    self.emu = E.CaveEmu(make_image(cave_bin, blob if blob is not None else C.serialise_cal()), syms)
+    self.emu = E.CaveEmu(make_image(cave_bin, blob if blob is not None else C.serialise_cal(), CAL53, CAL6), syms)
     self.emu.clear()
     if fill is not None:
       self.ref.mem.wr_bytes(C.STATE_BASE, fill)
@@ -99,6 +105,8 @@ class Pair:
     for a, v in mem_b.items():
       if E.RAM0 <= a < E.RAM0 + E.RAMN and a not in OWN:
         emu.ram[a - E.RAM0] = v
+      elif E.PER0 <= a < E.PER0 + E.PERN:
+        emu.per[a - E.PER0] = v               # TCNT_1, a plain input cell
 
   def seed_pre(self, mem, inp, errs):
     """Revision 2.5: the 0x48B3A call, spec and emulator side by side (lkas_model._seed_call, then the recorded stock
@@ -181,6 +189,8 @@ class Pair:
       emu.wr_bytes(a, v.to_bytes(n, "big"))
     for off, xv in inp.get("cal_poke", ()):
       emu.flash_xor(C.CAL_ADDR + off, xv)
+    for off, xv in inp.get("cal6_poke", ()):
+      emu.flash_xor(C.CAL6_ADDR + off, xv)
     seed_errs = []
     self._own_after_seed = None
     pre = None
