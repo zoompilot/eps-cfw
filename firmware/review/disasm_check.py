@@ -65,11 +65,9 @@ def imm_eq(m, oa, ca):
   return bool(x and y) and x.group(2) == y.group(2) and (int(x.group(1), 0) - int(y.group(1), 0)) % (1 << 20) == 0
 
 
-def main():
-  out = sys.argv[1]
-  blob = open(os.path.join(out, "cave.bin"), "rb").read()
-  od = parse_objdump(os.path.join(out, "cave.dis"))
-  md = cs.Cs(cs.CS_ARCH_SH, cs.CS_MODE_SH2A | cs.CS_MODE_BIG_ENDIAN)
+def compare(blob, base, od, elf, ro, md):
+  """Every byte of blob (loaded at base) decoded by Capstone and compared with objdump's listing od of elf; ro = the
+  .rodata span ({"lo", "n"} or {}), compared as data. Returns (rows, bad, covered, byaddr, pool)."""
   # literal pool addresses from objdump's pc-relative loads ("mov.l 4bb08 <sym+0x8>,r3")
   # Revision 2.6.0: a load objdump decoded from inside a literal pool word is data, not code (the 2.6.0 cave's literal
   # 0x0004d390 at 0x4db94 decodes at 0x4db96 as "mov.l 0x4ddd8,r3", which made the real code at 0x4ddd8 a "pool").
@@ -111,16 +109,11 @@ def main():
           jtab[t + 2 * e] = braf_at + 4
   objdump = os.path.join(os.environ.get("SH_TC") or sys.exit("set SH_TC"),
                          "bin", "sh-elf-objdump")
-  # WP6: .rodata (constant tables, e.g. page_seq) is data, compared as bytes against the ELF section, not decoded
-  ro = {}
-  for line in open(os.path.join(out, "cave.sections")):
-    mm = re.search(r"\.rodata\s+PROGBITS\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)", line)
-    if mm: ro = {"lo": int(mm.group(1), 16), "n": int(mm.group(2), 16)}
   covered = bytearray(len(blob))
   rows, bad = [], 0
-  a = BASE
-  while a < BASE + len(blob):
-    off = a - BASE
+  a = base
+  while a < base + len(blob):
+    off = a - base
     if ro and ro["lo"] <= a < ro["lo"] + ro["n"]:
       n = ro["lo"] + ro["n"] - a
       rows.append(f"{a:#07x} {blob[off:off + n].hex()} DATA .rodata ({n} bytes)")
@@ -128,7 +121,7 @@ def main():
     if a in jtab:
       off16 = int.from_bytes(blob[off:off + 2], "big", signed=True)
       tgt = jtab[a] + off16
-      ok = tgt in byaddr and BASE <= tgt < BASE + len(blob)
+      ok = tgt in byaddr and base <= tgt < base + len(blob)
       rows.append(f"{a:#07x} {blob[off:off + 2].hex():10s} DATA .word {off16:+d} (switch table, target {tgt:#x} "
                   f"{'is an instruction' if ok else 'NOT AN INSTRUCTION'})")
       bad += not ok
@@ -141,7 +134,7 @@ def main():
       rows.append(f"{a:#07x} ffff       PAD (erased, not executed)"); covered[off:off + 2] = b"\1\1"; a += 2; continue
     if a not in byaddr:
       # objdump fell out of step after data it decoded as a 32-bit insn: ask it again from this address
-      txt = subprocess.run([objdump, "-d", "-z", f"--start-address={a:#x}", f"--stop-address={a + 4:#x}", os.path.join(out, "cave.elf")],
+      txt = subprocess.run([objdump, "-d", "-z", f"--start-address={a:#x}", f"--stop-address={a + 4:#x}", elf],
                            capture_output=True, text=True).stdout
       for b_, raw_, m_, ops_ in parse_objdump_text(txt): byaddr.setdefault(b_, (raw_, m_, ops_))
     if a not in byaddr:
@@ -161,6 +154,90 @@ def main():
     rows.append(f"{a:#07x} {raw.hex():10s} {'ok ' if same else 'MISMATCH'} objdump '{om} {oo}'  capstone '{cm} {co}'")
     if not same: bad += 1
     covered[off:off + len(raw)] = b"\1" * len(raw); a += len(raw)
+  return rows, bad, covered, byaddr, pool
+
+
+def rodata_of(sections_lines, name=r"\.rodata"):
+  """WP6: .rodata (constant tables, e.g. page_seq) is data, compared as bytes against the ELF section, not decoded."""
+  ro = {}
+  for line in sections_lines:
+    mm = re.search(name + r"\s+PROGBITS\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)", line)
+    if mm: ro = {"lo": int(mm.group(1), 16), "n": int(mm.group(2), 16)}
+  return ro
+
+
+def main():
+  out = sys.argv[1]
+  blob = open(os.path.join(out, "cave.bin"), "rb").read()
+  od = parse_objdump(os.path.join(out, "cave.dis"))
+  md = cs.Cs(cs.CS_ARCH_SH, cs.CS_MODE_SH2A | cs.CS_MODE_BIG_ENDIAN)
+  ro = rodata_of(open(os.path.join(out, "cave.sections")))
+  rows, bad, covered, byaddr, pool = compare(blob, BASE, od, os.path.join(out, "cave.elf"), ro, md)
+  # V5.3: region 2 (cave2.bin at regions.json's r2 org, listed in cave2.dis from cave2.elf) gets the same comparison
+  # V6: so does every further region regions.json declares (region 3: cave3.bin / cave3.dis / cave3.elf at the r3
+  # org); a cave3.bin the build does not declare, or a declared region 3 under a spec without REV6, is refused.
+  # was: region 2 only (exactly one r2 row, nothing for r3)
+  r2 = os.path.join(out, "cave2.bin")
+  n2 = 0
+  ext = []                        # V6: (n, org, name) of each region after region 2 that was compared
+  if os.path.exists(os.path.join(out, "cave3.bin")) and not os.path.exists(r2):
+    sys.exit(f"{out} has cave3.bin without cave2.bin")
+  if os.path.exists(r2):
+    import hashlib
+    import json
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    import cave_regions as CR     # the layout constants only (no consts import; V6: consts for region 3 only)
+    doc = json.load(open(os.path.join(out, "regions.json")))
+    rj = [g for g in doc["regions"] if g["name"] == "r2"]
+    blob2 = open(r2, "rb").read()
+    if len(rj) != 1 or rj[0]["org"] != CR.R2_ORG or rj[0]["sha256"] != hashlib.sha256(blob2).hexdigest():
+      sys.exit(f"regions.json r2 {rj} does not name cave2.bin at {CR.R2_ORG:#x}")
+    org2 = rj[0]["org"]
+    n2 = len(blob2)
+    tc = os.environ.get("SH_TC") or sys.exit("set SH_TC")
+    sec2 = subprocess.run([os.path.join(tc, "bin", "sh-elf-readelf"), "-S", "-W", os.path.join(out, "cave2.elf")],
+                          capture_output=True, text=True, check=True).stdout.splitlines()
+    rows2, bad2, cov2, _, _ = compare(blob2, org2, parse_objdump(os.path.join(out, "cave2.dis")),
+                                      os.path.join(out, "cave2.elf"), rodata_of(sec2, r"\.rodata\w*"), md)
+    rows += [f"region 2 ({n2} bytes at {org2:#x}, cave2.dis):"] + rows2
+    bad += bad2
+    unc2 = [org2 + i for i, c in enumerate(cov2) if not c and blob2[i] != 0xFF]
+    if unc2:
+      rows.append(f"region 2 bytes not covered by any compared instruction/data: {[hex(u) for u in unc2[:20]]}"); bad += 1
+    # V6: the regions after region 2. A region-3 row needs the spec (cave_regions.extra_regions refuses it without
+    # REV6); an r2-only regions.json needs none, as before
+    names = [g.get("name") for g in doc["regions"]]
+    if os.path.exists(os.path.join(out, "cave3.bin")) and "r3" not in names:
+      sys.exit(f"{out} has cave3.bin but regions.json declares {names}: region 3 would go unchecked")
+    if names[2:]:
+      if os.environ.get("EPS_SPEC_DIR"):
+        sys.path.insert(0, os.environ["EPS_SPEC_DIR"])
+      try:
+        rows_x = CR.extra_regions(doc, None)
+      except (CR.CaveRegionError, ImportError) as e:
+        sys.exit(f"regions.json {names}: {e}")
+      for e in rows_x[1:]:
+        g = next(g for g in doc["regions"] if g["name"] == e["name"])
+        p = os.path.join(out, e["file"] or "")
+        stem = (e["file"] or "")[:-4]
+        if not (e["file"] or "").endswith(".bin") or not all(os.path.isfile(os.path.join(out, stem + x))
+                                                             for x in (".bin", ".dis", ".elf")):
+          sys.exit(f"regions.json {e['name']} ({e['file']}): its .bin / .dis / .elf is missing")
+        blob_x = open(p, "rb").read()
+        if g.get("sha256") != hashlib.sha256(blob_x).hexdigest() or len(blob_x) != e["length"]:
+          sys.exit(f"regions.json {e['name']} does not name {e['file']} ({len(blob_x)} bytes) at {e['org']:#x}")
+        sec_x = subprocess.run([os.path.join(tc, "bin", "sh-elf-readelf"), "-S", "-W", os.path.join(out, stem + ".elf")],
+                               capture_output=True, text=True, check=True).stdout.splitlines()
+        rows_r, bad_r, cov_r, _, _ = compare(blob_x, e["org"], parse_objdump(os.path.join(out, stem + ".dis")),
+                                             os.path.join(out, stem + ".elf"), rodata_of(sec_x, r"\.rodata\w*"), md)
+        k = e["name"][1:]
+        rows += [f"region {k} ({len(blob_x)} bytes at {e['org']:#x}, {stem}.dis):"] + rows_r
+        bad += bad_r
+        unc_r = [e["org"] + i for i, c in enumerate(cov_r) if not c and blob_x[i] != 0xFF]
+        if unc_r:
+          rows.append(f"region {k} bytes not covered by any compared instruction/data: {[hex(u) for u in unc_r[:20]]}")
+          bad += 1
+        ext.append((len(blob_x), e["org"], k))
   # revision 2.5: entries at their addresses; call_return entries restore what they saved
   sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gen"))
   import entries as ENT
@@ -211,12 +288,13 @@ def main():
   if unc:
     rows.append(f"bytes not covered by any compared instruction/data: {[hex(u) for u in unc[:20]]}"); bad += 1
   report = os.path.join(out, "disasm_check.txt")
+  more = "".join(f" + {n} bytes in region {k}" for n, _, k in ext)   # V6: region 3 ("" for a V5.3 build)
   with open(report, "w") as f:
     f.write(f"capstone {cs.__version__} CS_ARCH_SH CS_MODE_SH2A|CS_MODE_BIG_ENDIAN (no SHFPU) vs {os.path.basename(out)}/cave.dis\n")
     f.write("\n".join(rows) + "\n")
-    f.write(f"RESULT: {len(blob)} bytes, {bad} mismatches\n")
+    f.write(f"RESULT: {len(blob)} bytes{f' + {n2} bytes in region 2' if n2 else ''}{more}, {bad} mismatches\n")
   print("\n".join(rows))
-  print(f"RESULT: {len(blob)} bytes, {bad} mismatches -> {report}")
+  print(f"RESULT: {len(blob)} bytes{f' + {n2} bytes in region 2' if n2 else ''}{more}, {bad} mismatches -> {report}")
   sys.exit(1 if bad else 0)
 
 

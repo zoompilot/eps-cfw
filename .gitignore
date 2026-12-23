@@ -17,3 +17,5 @@ env.sh
 # drive-log replay inputs for spec30's helping-hand scenario (private; the tests skip without them)
 spec30/tests/data/
 spec30/tests/golden/rev27/ticks_r28_helping_hand.json
+# the lock of the V6 image register
+builder/*.jsonl.lock

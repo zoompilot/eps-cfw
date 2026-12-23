@@ -27,6 +27,13 @@ FW = os.path.dirname(HERE)
 SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR") or os.path.join(os.path.dirname(FW), "spec30"))
 sys.path.insert(0, SPEC)
 import consts as C  # noqa: E402
+# One generator for both caves. The spec given decides: spec60 has set_rev6 and gives V6 (BUILD 0x16), spec30 gives V5.2
+# (BUILD 0x14). V6 is switched on here, because consts keeps its V5.3 base as the default.
+V6 = hasattr(C, "set_rev6")
+if V6:
+  C.set_rev6(True)
+# where the generated files go: the sources' own folder, or CAVE_GEN_DIR (build.sh: the build's private copy)
+GEN = os.path.abspath(os.environ.get("CAVE_GEN_DIR") or os.path.join(FW, "cave"))
 sys.path.insert(0, HERE)
 import entries as ENT  # noqa: E402
 # revision guard: the cave sources are revision 2.6.3 (calibration v8, layout 4, BUILD 0x0C, split scrub, permit pair,
@@ -46,9 +53,9 @@ assert (getattr(C, "REV27_LAW", False) is True and getattr(C, "REV27_LAYOUT", Fa
         and C.RL_RELEASE_D_MAX == 8 and C.R_SLEW == 14 and not hasattr(C, "YIELD_TX_K")
         and C.STATE_FIELDS.get("mon_slot") == (0x086, "s16") and C.STATE_FIELDS.get("mon_cmp") == (0x088, "u16")
         and "yld" not in C.STATE_FIELDS and C.STATE_FIELDS.get("hands") == (0x0A4, "u8")
-        and C.STATE_FIELDS.get("hand_ctr") == (0x0A5, "u8") and C.STATE_USED == 0x0C4 and "rhold" not in C.STATE_FIELDS and C.STATE_FIELDS.get("s_fall") == (0x0B5, "u8") and C.STATE_FIELDS.get("stall_s") == (0x0B6, "s16") and C.STATE_FIELDS.get("latch_sum") == (0x0B8, "s16") and C.REV30 is True and getattr(C, "REV31", False) is True and getattr(C, "REV32", False) is True and "tx_retry" not in C.STATE_FIELDS and (C.ADDR_FB_FAST, getattr(C, "ADDR_FB_FAST_31", None), C.ADDR_FB_SLOW) == (0x219, 0x6B2, 0x6B3) and C.TX_ID_SITE == 0x42C78 and C.TX_ID_PATCH == bytes.fromhex("0864") and (getattr(C, "I_FAST", 0), getattr(C, "I_FAST_E_A", 0), getattr(C, "I_ZC", 0)) == (4, 320, 100) and (C.STALL_W, C.STALL_E_A, C.STALL_STEP, C.STALL_DECAY, C.STALL_LEAD, C.LATCH_AVG_SHIFT) == (80, 800, 8, 32, 8, 4) and C.ID_AT_LIMIT == 8 and C.STATE_FIELDS.get("dr_ctr") == (0x0B4, "u8") and (C.DR_N, C.DR_ADD16, C.TC_HOLD_T) == (250, 24, 384) and C.STATE_FIELDS.get("tc_ctr") == (0x0B0, "u16") and C.STATE_FIELDS.get("tcf") == (0x0B2, "u8") and C.R_TRACK_FAULT == 15 and C.TC_CTR_BOUND == 251 and C.TC_TRIPS_MAX == 2 and C.STATE_FIELDS.get("tc_trips") == (0x0B3, "u8") and C.STATE_FIELDS.get("tk") == (0x1FC, "u8") and C.STATE_FIELDS.get("tk_cmp") == (0x1FD, "u8") and C.TK_KEEP_OFF == 0x1FC and C.GATE_TOL16 == 36 and "tc_st" not in C.STATE_FIELDS and C.TC_BAND_A == (3200, 1600, 800, 480, 320, 240) and C.TC_STALL_A == (0, 6400, 960, 544, 544, 480) and (C.TC_FRAC_Q8, C.TC_KW, C.TC_V0, C.TC_W, C.AST_DB) == (179, 2, 12, 16, 480) and C.STATE_FIELDS.get("blend") == (0x0A8, "s32") and C.STATE_FIELDS.get("gh") == (0x0AC, "s32")
+        and C.STATE_FIELDS.get("hand_ctr") == (0x0A5, "u8") and C.STATE_USED == (0x100 if V6 else 0x0C4) and "rhold" not in C.STATE_FIELDS and C.STATE_FIELDS.get("s_fall") == (0x0B5, "u8") and C.STATE_FIELDS.get("stall_s") == (0x0B6, "s16") and C.STATE_FIELDS.get("latch_sum") == (0x0B8, "s16") and C.REV30 is True and getattr(C, "REV31", False) is True and getattr(C, "REV32", False) is True and "tx_retry" not in C.STATE_FIELDS and (C.ADDR_FB_FAST, getattr(C, "ADDR_FB_FAST_31", None), C.ADDR_FB_SLOW) == (0x219, 0x6B2, 0x6B3) and C.TX_ID_SITE == 0x42C78 and C.TX_ID_PATCH == bytes.fromhex("0864") and (getattr(C, "I_FAST", 0), getattr(C, "I_FAST_E_A", 0), getattr(C, "I_ZC", 0)) == (4, 320, 100) and (C.STALL_W, C.STALL_E_A, C.STALL_STEP, C.STALL_DECAY, C.STALL_LEAD, C.LATCH_AVG_SHIFT) == (80, 800, 8, 32, 8, 4) and C.ID_AT_LIMIT == 8 and C.STATE_FIELDS.get("dr_ctr") == (0x0B4, "u8") and (C.DR_N, C.DR_ADD16, C.TC_HOLD_T) == (250, 24, 384) and C.STATE_FIELDS.get("tc_ctr") == (0x0B0, "u16") and C.STATE_FIELDS.get("tcf") == (0x0B2, "u8") and C.R_TRACK_FAULT == 15 and C.TC_CTR_BOUND == 251 and C.TC_TRIPS_MAX == 2 and C.STATE_FIELDS.get("tc_trips") == (0x0B3, "u8") and C.STATE_FIELDS.get("tk") == (0x1FC, "u8") and C.STATE_FIELDS.get("tk_cmp") == (0x1FD, "u8") and C.TK_KEEP_OFF == 0x1FC and C.GATE_TOL16 == 36 and "tc_st" not in C.STATE_FIELDS and C.TC_BAND_A == (3200, 1600, 800, 480, 400 if V6 else 320, 240) and C.TC_STALL_A == (0, 6400, 960, 544, 544, 480) and (C.TC_FRAC_Q8, C.TC_KW, C.TC_V0, C.TC_W, C.AST_DB) == (179, 2, 12, 16, 480) and C.STATE_FIELDS.get("blend") == (0x0A8, "s32") and C.STATE_FIELDS.get("gh") == (0x0AC, "s32")
         and "law_latch_n" not in C.CAL_OFFSETS and "law_hi" not in C.CAL_OFFSETS and C.HAND_OVER_TICKS == 350
-        and C.CAL_VERSION == 12 and C.LAYOUT_VERSION == 5 and C.BUILD_ID == 0x14
+        and C.CAL_VERSION == 12 and C.LAYOUT_VERSION == 5 and C.BUILD_ID == (0x16 if V6 else 0x14)
         and C.KNOT_TABLES[-3:] == ("ffcap_d", "kv_q16", "ast_a")
         and C.PAGE_SEQ == (C.PAGE_LOOP, C.PAGE_MOTOR, C.PAGE_LAW, C.PAGE_LOOP, C.PAGE_MOTOR, C.PAGE_LAW, C.PAGE_SPEED, C.PAGE_IDENT)
         and C.trim_on() and C.page_seq() == C.PAGE_SEQ_32 == (C.PAGE_LOOP, C.PAGE_MOTOR, C.PAGE_LAW, C.PAGE_TRIM, C.PAGE_MOTOR, C.PAGE_LAW, C.PAGE_SPEED, C.PAGE_IDENT) and C.PAGE_TRIM == 4
@@ -67,7 +74,30 @@ assert (getattr(C, "REV27_LAW", False) is True and getattr(C, "REV27_LAYOUT", Fa
         and C.CAL_ADDR == 0x4F00C and C.CAL_LENGTH == 4084 and C.CAL_ADDR + C.CAL_LENGTH + C.CAL_RESERVE == C.CAVE_END + 1
         and C.STATE_SIZE == 0x200 and "permit" in C.STATE_FIELDS and "range_ix" in C.STATE_FIELDS
         and hasattr(C, "SEED_BASE") and hasattr(C, "IO_WORDS") and C.SCRUB_HALFWORDS == 64), \
-  f"{SPEC} is not spec revision 2.7 trial; the cave sources are 3.2 (BUILD 0x14; set EPS_SPEC_DIR to spec30)"
+  f"{SPEC} is neither spec 3.2 (spec30, BUILD 0x14) nor the V6 spec (spec60, BUILD 0x16); set EPS_SPEC_DIR"
+if V6:
+  assert (C.BUILD_ID_R1 == 0x14 and C.BUILD_ID_53 == 0x15 and C.TC_BAND_A_V52 == (3200, 1600, 800, 480, 320, 240)
+          and getattr(C, "REV33", False) is True and C.v53_on() and C.V53_WORDS == ("v53_en", "set_mask")
+          and not set(C.V53_WORDS) & set(C.IO_WORDS) and not set(C.V53_WORDS) & set(C.CAL_OFFSETS)
+          and C.CAL_OFFSETS["sum_fix"][0] == C.CAL_LENGTH - 2
+          and (C.R2_GUARD_LO, C.R2_ORG, C.R2_END, C.CAL53_ADDR, C.CAL53_LENGTH, C.R2_GUARD_HI) == (0x5B1CC, 0x5B1DC, 0x5BFE4, 0x5BFE4, 12, 0x5C000)
+          and [C.STATE_FIELDS.get(k) for k in ("auth_n", "set_id", "v53e", "v53f")] == [(0x0C4, "u8"), (0x0C5, "u8"), (0x0C6, "u8"), (0x1FE, "u8")]
+          and [C.STATE_FIELDS.get(k) for k in ("tele_ix", "spd_first", "v53e_hi", "fp_b")] == [(0x0C3, "u8"), (0x0C7, "u8"), (0x0C8, "u8"), (0x0CC, "s32")]
+          and (C.EN_I, C.EN_J, C.EN_S, C.EN_G, C.EN_K, C.EN_T, C.EN_A, C.EN_M, C.EN_U, C.EN_F, C.EN_V, C.EN_ALL) == (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2047)
+          and (C.MEAS_PASS, C.TCNT_1, C.FP_X8, C.FP_LEAK, len(C.KV53_Q16), C.N_SPD) == (15, 0xFFFF8386, 4096, 6, 6, 6)
+          and (C.V53F_AUTH_HELD, C.V53F_ALL, C.AUTH_REGAIN_SHORT_N, C.I_FAST_E_A_U) == (64, 127, 2, 80)
+          and (C.MEAS_LAG_A, C.MEAS_OFF, C.MEAS_CONF, C.MEAS_LAG_F) == (11, 12, 13, 14)
+          and (C.AUTH_LOST_BELOW, C.AUTH_FULL, C.AUTH_REGAIN_N, C.K_CONF_MIN, C.K_OFF_MAX, C.TRIM_V_LEARN_A, C.K_MOVED16) == (2560, 8800, 250, 100, 24000, 40, 24)
+          # V6-B7: V6 on, its state map, region 3 and cal6, the section-2 asserts (C.v6_asserts)
+          and getattr(C, "REV6", False) is True and C.AUTH_LOST_BELOW == C.AUTH_LOST_BELOW_V6 == 2560
+          and [C.STATE_FIELDS.get(k) for k in ("c6_ok", "c6_ix", "c6_acc", "env_z", "env_k", "rel_x", "v6f")] == [
+            (0x0D0, "u8"), (0x0D1, "u8"), (0x0D2, "u16"), (0x0D4, "s32"), (0x0D8, "u16"), (0x0DA, "u8"), (0x0DB, "u8")]
+          and (C.R3_GUARD_LO, C.R3_END, C.CAL6_ADDR, C.CAL6_LENGTH, C.R3_GUARD_HI) == (0x5749E, 0x57BA0, 0x57BA0, 72, 0x57C00) and C.R3_ORG == 0x574B0
+          and C.CAL6_MAGIC == 0x43363043 and C.QUAL_SETS == 0x20 and C.AXIS6 == (40, 80, 90, 120, 160, 240) and C.SPD_AXIS_CODE == (0, 40, 80, 120, 160, 240)
+          and C.STATE_FIELDS.get("rl_hi") == (0x0E0, "s16") and C.STATE_FIELDS.get("away") == (0x0E2, "s16")
+          and C.STATE_FIELDS.get("far") == (0x0E4, "s16") and C.STATE_FIELDS.get("far_s") == (0x0E6, "s16") and C.STATE_FIELDS.get("warn") == (0x0E8, "s16") and C.STATE_FIELDS.get("ang_f") == (0x0EC, "s32") and C.STATE_FIELDS.get("rb_n") == (0x0EA, "u8") and C.STATE_FIELDS.get("rq_n") == (0x0EB, "u8") and C.STATE_FIELDS.get("lim6") == (0x0CA, "s16") and C.STATE_FIELDS.get("lo6") == (0x0C9, "u8")
+          and len(C.R2_LITERALS) == 23 + (7 in C.V6_STEPS) + 2 * (8 in C.V6_STEPS)
+          and C.v6_asserts()), f"{SPEC} is not the V6 spec (BUILD 0x16)"
 SPEC_SHA = hashlib.sha256(open(os.path.join(SPEC, "consts.py"), "rb").read()).hexdigest()
 
 IMG = os.environ.get("EPS_STOCK_IMAGE", "")   # your own stock image backup (read only)
@@ -200,8 +230,54 @@ def snapshot_header():
              f"((__typeof__(SI_F({f})))-1 < 0) == {sgn}, \"seed_in.{f} != SEED_SNAPSHOT 0x{addr:08X} {kind}\");")
     pos += n
   L += [f"#define SEED_SNAPSHOT_BYTES {pos}", "#endif", ""]
-  open(os.path.join(FW, "cave", "gen_snapshot.h"), "w").write("\n".join(L))
+  open(os.path.join(GEN, "gen_snapshot.h"), "w").write("\n".join(L))
   return len(AR.SNAPSHOT)
+
+
+def init_list(xs):
+  return "{ " + ", ".join(str(x) for x in xs) + " }"
+
+
+def v6_block(a, d):
+  """V6 (V6_IMPL_SPEC section 2, V6-L3, V6-T1): the code constants, region 3 and the cal6 rule table."""
+  a("/* ---- V6 (BUILD 0x16): V6_IMPL_SPEC revision 5 section 2 and V6-L3, V6-T1 (consts.py, V6 block) ---- */")
+  steps = sorted(C.V6_STEPS)
+  a(f"#define V6_COND_STEP7                {int(7 in C.V6_STEPS)}  /* COND steps built: {steps or 'none (base build)'} */")
+  a(f"#define V6_COND_STEP8                {int(8 in C.V6_STEPS)}")
+  for nm in ("BUILD_ID_V6", "QUAL_SETS", "STK_FLOOR", "L_FALLBACK", "D_LIMIT_V6_MAX", "RL6_CAP", "REL_STEP_D",
+             "REL_TICKS_MAX", "ENV_MIN_A", "TWIN_MARGIN_A", "ENV_K_240", "ENV_R2_MAX", "CAP_A_MAX_V6",
+             "AUTH_LOST_BELOW_V6", "RATE_K_Q16", "RATE_OFF", "PAGE_LIMIT", "V6F_RAISED", "V6F_ZONE", "V6F_TWIN",
+             "V6F_RATE", "V6F_OUT", "V6F_ON", "GAP_V_RAW", "R1_CODE_END", "CLAMP_WORD", "R1T_ORG", "R1T_END", "R4_GUARD_LO", "R4_ORG", "R4_END", "R3_GUARD_LO", "R3_ORG", "R3_END", "CAL6_ADDR", "CAL6_LENGTH", "CAL6_WORDS", "R3_GUARD_HI",
+             "CAL6_MAGIC", "CAL6_W_MAGIC", "CAL6_W_MASK", "CAL6_W_SUM", "CAL6_W_CEIL",
+             "CAL6_W_TCWA", "AW_EV", "REL_SLOW_D", "REL_X_SLOW", "REL_S_MAX", "FAR_LO", "FAR_HI", "FAR_HI_ALONG", "FAR_HAND", "FAR_V_RAW", "RQ_CELL", "DAMP_CELL", "FAULT_LKAS", "WRONG_WIN", "SPD_SCALE", "SPD_SCALE_OK", "SEAM_OFF", "SEAM_ON", "SEAM_LAG", "SEC_TURN16", "CAL6_W_LIM", "FAC_VL", "FAC_KL", "RQ_ARM", "RQ_LIM", "ROM_LIM_KNOT", "FAC_V0", "FAC_V1", "FAC_T0", "FAC_K", "FAC_G_MIN", "FAR_SLOT", "FAR_N", "WARN_N", "WARN_HOLD", "LEAD_X_MAX", "LEAD_NEW", "BACK_A", "TC_HT", "TC_HD"):
+    d(nm, getattr(C, nm))
+  d("ENV_LIT", 0x4DE68, "V6-C9 (rev 5, D10): stage_output's mul_shr14(x, ginv) literal, retargeted to mul_shr14_env")
+  assert C.R2_LITERALS[0x4DE68] == ("mul_shr14", 0x4BBD4, "mul_shr14_env") and C.R2_LITERAL_FUNCS[0x4DE68] == "stage_output"
+  assert C.R2_LITERALS[0x4DE60] == ("mul_shr16", 0x4BBE0, "mul_shr16_v53")
+  assert C.R2_LITERALS[0x4E7FC] == ("write_permit", 0x4BF4A, "write_permit_v6") and not {0x4DA18, 0x4DA20} & set(C.R2_LITERALS)     # image 5
+  assert C.STATE_FIELDS["env_w"] == (0x0DC, "u32") and "env_q" not in C.STATE_FIELDS and "env_s" not in C.STATE_FIELDS
+  d("REL_T0", C.REL_T0, "V6-C2 (D08a): |slot| x G over REL_T0 << 10 releases at REL_FAST_D a tick, s32, unshifted")
+  d("REL_FAST_D", C.REL_FAST_D)
+  for i, k in enumerate(C.LIMIT_SUBPAGES):
+    d(f"LIMIT_SUBPAGE{i}", k, "TRIM-id sub-pages (tele_ix & 7) that carry page LIMIT")
+  a(f"#define AXIS6_INIT     {init_list(C.AXIS6)}  /* V6-C0 axis (raw 0.5 km/h) */")
+  a(f"#define RECIP6_INIT    {init_list(C.RECIP6)}  /* floor(2^16 / segment) */")
+  a(f"#define STK6_INIT      {init_list(C.STK6)}  /* stock table on AXIS6 (with STK_FLOOR) */")
+  a(f"#define MON6_INIT      {init_list(C.MON6)}  /* the monitor row, rl_q10 units (write it out on these) */")
+  a(f"#define ENV_K_T_INIT   {init_list(C.ENV_K_T)}  /* index min(w >> 8, 19) */")
+  for i, v in enumerate(C.AXIS6):
+    d(f"AXIS6_{i}", v)
+  for i, v in enumerate(C.RECIP6):
+    d(f"RECIP6_{i}", v)
+  for i, v in enumerate(C.STK6):
+    d(f"STK6_{i}", v)
+  for i, v in enumerate(C.MON6):
+    d(f"MON6_{i}", v)
+  # V6-C5's (lo, span) per word: valid iff (uint32_t)(w - lo) <= span; word 1 (mask pair) and the rl6 order are special
+  a("#define CAL6_RULES_INIT { \\")
+  for k, (lo, span) in enumerate(C.CAL6_RULES):
+    a(f"  {{0x{lo & 0xFFFFFFFF:08X}u, 0x{span:08X}u}},  /* word {k} */ \\")
+  a("}")
 
 
 def main():
@@ -242,6 +318,24 @@ def main():
              "FADE_FULL_GAIN", "FADE_FULL_INTEG",
              "TICK_T0", "TICK_C50", "CRC_PTR_B", "STOCK_OUT_CLAMP", "STOCK_OVR_CNT"):
     d(nm, getattr(C, nm))
+  if V6:
+    a("")
+    a("/* ---- revision 3.3: stage_v53's direct reads (consts.V53_READS), the K latch, the items' constants ---- */")
+    for nm in ("ALLOWED", "REQ_WORD", "REQ_TEST", "MIDPT_ARM", "LIMP_BIT", "MODE_E0", "MODE_E45", "SVC_FCFD", "SVC_A45A",
+               "UDS_SESSION", "UDS_DEFAULT", "CCP_FLAGS", "CCP_CONNECTED", "CCP_UNLOCK", "CONFIG_WORD", "CONFIG_ERASED",
+               "SET_ID", "ASSIST_MODE", "SET_OFF_A488", "SET_OFF_A490", "FINE_BAD", "M_OFFSET",
+               "AUTH_LOST_BELOW", "AUTH_FULL", "AUTH_REGAIN_N", "K_CONF_MIN", "K_OFF_MAX", "K_MOVED16", "TRIM_V_LEARN_A",
+               "EN_I", "EN_J", "EN_S", "EN_G", "EN_K", "EN_T", "EN_A", "EN_M", "EN_U", "EN_ALL", "EN_INHIBIT",
+               "V53F_AUTH_LOST", "V53F_MODE", "V53F_SERVICE", "V53F_SET_BAD", "V53F_FINE_BAD", "V53F_LIMP", "V53F_AUTH_HELD",
+               "V53F_LATCHES", "V53F_ALL", "AUTH_REGAIN_SHORT_N", "MEAS_LAG_A", "MEAS_OFF", "MEAS_CONF", "MEAS_LAG_F",
+               "I_FAST_E_A_U", "EN_F", "EN_V", "MEAS_PASS", "TCNT_1", "FP_X8", "FP_LEAK",
+               "SET_MAX", "SET_STRIDE_A488", "SET_STRIDE_A490", "SET_MASK_ALL", "CAL53_ADDR", "CAL53_MAGIC", "R2_ORG", "R2_END",
+               "UNWIND_RET"):
+      d(nm, getattr(C, nm))
+    d("BUILD_ID_V53", C.BUILD_ID_53)  # the V5.3 identity (0x15); V6-T1: frame_slow_v53 writes BUILD_ID_V6 instead
+    a("#define KV53_Q16_INIT { " + ", ".join(str(v) for v in C.KV53_Q16) + " }  /* rc4 item V: kv_q16 at the six knots */")
+    a("")
+    v6_block(a, d)
   a("")
   a("/* ---- revision 2.4: call-gap detector, wall-clock stale, rolling calibration check, state checks ---- */")
   for nm in ("CRC_B_LO", "CRC_B_STEP", "CRC_B_HI", "TICK_CNT", "TICK_C50_PERIOD", "CALL_DT_MAX", "SCRUB_HALFWORDS",
@@ -251,6 +345,9 @@ def main():
   # state_ok bounds, from the spec's own expressions (AngleRef.state_ok)
   assert AR.STATE_BOOLS == ("mode_class", "armed", "steering", "law_latched", "ref_latched"), AR.STATE_BOOLS
   d("R_Q8_BOUND", AR.R_Q8_BOUND, "|r_q8| bound")
+  if V6:
+    d("FPB_BOUND", AR.R_Q8_BOUND + C.FP_X8, "rc4 item F: |fp_b| bound with EN_F (R_Q8_BOUND + FP_X8)")
+    assert 2 * (AR.R_Q8_BOUND + C.FP_X8) < (1 << 31)
   d("TGT_ACC_BOUND", 8192 * C.A_PER_TGT, "|tgt_acc| bound (spec 8192 x A_PER_TGT)")
   d("REF_M16_BOUND", 2 * (1 << 15), "|ref_m16| bound (spec 2 x 2^15)")
   assert all(0 <= f < 32 for f in AR.STATE_FAULTS)
@@ -285,11 +382,29 @@ def main():
   d("ROW_SPD_RECIP", ix["spd_recip_q16"])
   d("ROW_D_MAX", ix["d_max"])
   assert rows[ix["spd_recip_q16"]][2] == C.N_SPD - 1
+  if V6:
+    # V6-C13 (scrub_v6): STEER_WORDS and KNOT_TABLES as runs in address order, from these same rows; every word once, nothing else
+    s1 = sorted((ix[n] for n in C.STEER_WORDS if rows[ix[n]][2] == 1), key=lambda k: rows[k][1]); runs, i = [], 0
+    assert all(rows[k][4] == 0 and 0 <= rows[k][6] < 1 << 31 for k in s1)
+    while i < len(s1):
+      j = i
+      while j + 1 < len(s1) and s1[j + 1] == s1[j] + 1 and rows[s1[j + 1]][1] == rows[s1[j]][1] + 4:
+        j += 1
+      runs += [s1[i], rows[s1[i]][1] >> 2, j - i + 1]
+      i = j + 1
+    assert all(0 <= x < 256 for x in runs) and [n for n in C.STEER_WORDS if rows[ix[n]][2] > 1] in (["i_max_q16", "spd_axis"], ["spd_axis", "i_max_q16"])
+    assert rows[ix["i_max_q16"]][2] == rows[ix["spd_axis"]][2] == C.N_SPD and rows[ix["i_max_q16"]][4:6] == (2, 0) and rows[ix["spd_axis"]][4] == 0
+    a("#define SCRUB6_RUNS   { " + ", ".join(map(str, runs)) + " }")
+    a(f"#define SCRUB6_AXIS   {rows[ix['spd_axis']][5]}u, {rows[ix['spd_axis']][6]}u")
+    assert all(rows[ix[n]][2] == C.N_SPD and rows[ix[n]][4] in (0, 1) and rows[ix[n]][6] < 1 << 31 for n in C.KNOT_TABLES)
+    a("#define SCRUB6_KNOTS  { " + ", ".join(str(ix[n]) for n in C.KNOT_TABLES) + " }")
+    a(f"#define SCRUB6_RECIP  {rows[ix['spd_recip_q16']][5]}u, {rows[ix['spd_recip_q16']][6]}u")
+    a(f"#define R1_CAL_ROWS   {C.R1_CAL_ROWS:#x}  /* region 1's cal_rows, in cave.nm */")
   a("")
   a("/* ---- hook, cave, state block ---- */")
   for nm in ("HOOK_LITERAL", "LKAS_OUTPUT", "CAVE_START", "CAVE_END", "CAL_ADDR", "STATE_BASE", "STATE_SIZE", "STATE_MAGIC",
              "BUILD_ID", "LAYOUT_VERSION", "SEED_PERMIT_YES"):
-    d(nm, getattr(C, nm))
+    d(nm, C.BUILD_ID_R1 if V6 and nm == "BUILD_ID" else getattr(C, nm))      # V6's region 1 is V5.2's code: its frame_slow keeps 0x14
   a("")
   a("/* ---- revision 2.5: engage-seed routine (second entry, literal 0x48C00) ---- */")
   for nm in ("SEED_HOOK_LITERAL", "SEED_HOOK_STOCK", "SEED_CALL_SITE", "DEB_CTR", "DEB_LIMIT", "GATE_SPEED_MIN",
@@ -333,6 +448,8 @@ def main():
   assert sum(C.WOP_FIR_W) == 1 << C.WOP_FIR_SHIFT
   a(f"#define WOP_FIR_W_INIT {{{', '.join(str(w) for w in C.WOP_FIR_W)}}}")
   a(f"#define TC_BAND_A_INIT {{{', '.join(str(w) for w in C.TC_BAND_A)}}}")
+  if V6:
+    a(f"#define TC_BAND_A_V52_INIT {{{', '.join(str(w) for w in C.TC_BAND_A_V52)}}}")
   a(f"#define TC_STALL_A_INIT {{{', '.join(str(w) for w in C.TC_STALL_A)}}}")
   a(f"#define SPD_AXIS_CODE_INIT {{{', '.join(str(w) for w in C.SPD_AXIS_CODE)}}}")
   a("")
@@ -398,7 +515,7 @@ def main():
   a("#endif")
   a("")
   a("#endif")
-  open(os.path.join(FW, "cave", "gen_consts.h"), "w").write("\n".join(L) + "\n")
+  open(os.path.join(GEN, "gen_consts.h"), "w").write("\n".join(L) + "\n")
 
   assert C.CAVE_START == 0x4BB00 and C.CAL_ADDR % 4 == 0 and C.CAVE_START < C.CAL_ADDR
   assert C.CAL_ADDR + C.CAL_LENGTH <= C.CAVE_END + 1
@@ -415,21 +532,58 @@ def main():
   ld += ["MEMORY", "{",
          f"  CODE (rx) : ORIGIN = 0x{C.CAVE_START:X}, LENGTH = 0x{C.CAL_ADDR - C.CAVE_START:X}",
          "}"]
-  open(os.path.join(FW, "cave", "gen_layout.ld"), "w").write("\n".join(ld) + "\n")
+  open(os.path.join(GEN, "gen_layout.ld"), "w").write("\n".join(ld) + "\n")
+  if V6:
+    # revision 3.3: region 2 (cave53.c), linked against region 1's symbols; code ends before the cal53 block
+    assert C.R2_GUARD_LO < C.R2_ORG < C.R2_END <= C.CAL53_ADDR and C.CAL53_ADDR + C.CAL53_LENGTH <= C.R2_GUARD_HI
+    ld2 = ["/* GENERATED by firmware/gen/gen_consts.py from consts.py (revision 3.3 region 2). Do not edit. */",
+           "OUTPUT_FORMAT(\"elf32-sh\")", "OUTPUT_ARCH(sh)", "ENTRY(_fw_tick_body_v53)",
+           "MEMORY", "{", f"  CODE2 (rx) : ORIGIN = 0x{C.R2_ORG:X}, LENGTH = 0x{C.R2_END - C.R2_ORG:X}",
+           f"  CODE4 (rx) : ORIGIN = 0x{C.R4_ORG:X}, LENGTH = 0x{C.R4_END - C.R4_ORG:X}", "}",
+           "SECTIONS", "{",
+           "  .text2 0x%X : { *(.text .text.*) } > CODE2" % C.R2_ORG,
+           "  .rodata2 ALIGN(4) : { *(.rodata .rodata.*) } > CODE2",
+           "  .text4 0x%X : { *(.text4) } > CODE4" % C.R4_ORG,
+           "  .data_forbidden 0xFFF85D00 (NOLOAD) : { *(.data .data.* .sdata .sdata.* .got .got.* .ctors .dtors .init_array .fini_array) }",
+           "  .bss_forbidden 0xFFF85E00 (NOLOAD)  : { *(.bss .bss.* .sbss .sbss.* COMMON) }",
+           "  /DISCARD/ : { *(.comment) *(.note .note.*) *(.eh_frame) *(.debug*) }",
+           "}",
+           "ASSERT(SIZEOF(.data_forbidden) == 0 && SIZEOF(.bss_forbidden) == 0, \"cave53: .data/.bss not allowed\");"]
+    open(os.path.join(GEN, "gen_layout53.ld"), "w").write("\n".join(ld2) + "\n")
+    # V6-L3: region 3 (cave6.c), linked like region 2 against region 1's (and region 2's) symbols; code ends before cal6
+    assert C.R3_GUARD_LO < C.R3_ORG < C.R3_END <= C.CAL6_ADDR and C.CAL6_ADDR + C.CAL6_LENGTH <= C.R3_GUARD_HI
+    ld3 = ["/* GENERATED by firmware/gen/gen_consts.py from consts.py (V6 region 3). Do not edit. */",
+           "OUTPUT_FORMAT(\"elf32-sh\")", "OUTPUT_ARCH(sh)", "ENTRY(_g_ok_v6)",
+           f"CAL6_ORG = 0x{C.CAL6_ADDR:X};",
+           "MEMORY", "{", f"  CODE3 (rx) : ORIGIN = 0x{C.R3_ORG:X}, LENGTH = 0x{C.R3_END - C.R3_ORG:X}",
+           f"  CODE1T (rx) : ORIGIN = 0x{C.R1T_ORG:X}, LENGTH = 0x{C.R1T_END - C.R1T_ORG:X}",
+           "}",
+           "SECTIONS", "{",
+           "  .text1t 0x%X : { *(.text1t) } > CODE1T" % C.R1T_ORG,
+           "  .text3 0x%X : { *(.text .text.*) } > CODE3" % C.R3_ORG,
+           "  .rodata3 ALIGN(4) : { *(.rodata .rodata.*) } > CODE3",
+           "  .data_forbidden 0xFFF85D00 (NOLOAD) : { *(.data .data.* .sdata .sdata.* .got .got.* .ctors .dtors .init_array .fini_array) }",
+           "  .bss_forbidden 0xFFF85E00 (NOLOAD)  : { *(.bss .bss.* .sbss .sbss.* COMMON) }",
+           "  /DISCARD/ : { *(.comment) *(.note .note.*) *(.eh_frame) *(.debug*) }",
+           "}",
+           "ASSERT(SIZEOF(.data_forbidden) == 0 && SIZEOF(.bss_forbidden) == 0, \"cave6: .data/.bss not allowed\");"]
+    open(os.path.join(GEN, "gen_layout6.ld"), "w").write("\n".join(ld3) + "\n")
+    open(os.path.join(GEN, "gen_r2_literals.txt"), "w").write(
+      "".join(f"{lit:08x} {old} {val:08x} {new} {C.R2_LITERAL_FUNCS[lit]}\n" for lit, (old, val, new) in sorted(C.R2_LITERALS.items())))
   # entry placement inside the .text output section: each entry section at its fixed offset, in address order
   el = ["/* GENERATED by firmware/gen/gen_consts.py from gen/entries.py: entry sections at fixed offsets. */"]
   for e in ents:
     el.append(f". = 0x{e['org'] - C.CAVE_START:X};")
     el.append(f"KEEP(*({e['section']}))")
-  open(os.path.join(FW, "cave", "gen_entries.ld"), "w").write("\n".join(el) + "\n")
-  open(os.path.join(FW, "cave", "gen_entries.txt"), "w").write(
+  open(os.path.join(GEN, "gen_entries.ld"), "w").write("\n".join(el) + "\n")
+  open(os.path.join(GEN, "gen_entries.txt"), "w").write(
     "".join(f"{e['name']} {e['symbol']} {e['org']:08x} {e['hook_literal']:08x} {e['stock_target']:08x}\n" for e in ents))
   print(f"spec {SPEC} consts.py sha256 {SPEC_SHA}")
   print(f"layout: cave code 0x{C.CAVE_START:X}..0x{C.CAL_ADDR - 1:X} (linker region), calibration 0x{C.CAL_ADDR:X}.."
         f"0x{C.CAL_ADDR + C.CAL_LENGTH - 1:X} ({C.CAL_LENGTH} B), {C.CAVE_END + 1 - C.CAL_ADDR - C.CAL_LENGTH} B free above it to 0x{C.CAVE_END + 1:X}")
   print("entries: " + ", ".join(f"{e['name']} {e['symbol']} at 0x{e['org']:X} (literal 0x{e['hook_literal']:X})" for e in ents))
   print(f"gen_consts.h: {len(L)} lines; gen_snapshot.h: {n_snap} SNAPSHOT fields asserted; BUILD_ID 0x{C.BUILD_ID:02X}; state block {len(fields)} fields; cal {len(C.CAL_LAYOUT)} entries, "
-        f"{C.CAL_LENGTH} bytes at 0x{C.CAL_ADDR:X}; can_transmit 0x{can_tx:X}, 0x6B2 handle {tx['6B2']['handle']} buf "
+        f"{C.CAL_LENGTH} bytes at 0x{C.CAL_ADDR:X}; {f'V6 steps {sorted(C.V6_STEPS)}, {len(C.R2_LITERALS)} literals; ' if V6 else ''}can_transmit 0x{can_tx:X}, 0x6B2 handle {tx['6B2']['handle']} buf "
         f"0x{tx['6B2']['buf']:X}, 0x6B3 handle {tx['6B3']['handle']} buf 0x{tx['6B3']['buf']:X}")
 
 

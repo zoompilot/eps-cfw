@@ -16,6 +16,13 @@ WP7: stdlib-only SH-2A (big-endian) helpers for the release builder.
   call/jump and every forbidden instruction class.
 
 This is an independent second opinion next to WP6's objdump/Capstone checks, not a replacement for them.
+
+Revision 3.3 (V5.3, two cave code regions 0x4BB00.. and 0x5B1CC..0x5BFFF): decode_regions() decodes each region
+with decode_cave() and merges the results by absolute address, and SymExec(..., more=, windows=) walks call chains
+that cross regions (jsr through a literal from one region into the other and back), so the stack depth and the
+constant-r13 analysis include every region's frames. A call whose constant target lies in a declared cave window but
+is not an analysed function start is an error (unresolved and incomplete), never a silent zero-depth callee.
+With more=() and windows=() every result is exactly the single-region one.
 """
 import struct
 
@@ -471,6 +478,38 @@ def decode_cave(blob, base, text_end, func_starts, fixed=None):
           "forbidden": forbidden, "problems": problems, "starts": starts}
 
 
+def decode_regions(parts, func_starts, fixed=None):
+  """Revision 3.3: decode several cave code regions. parts: [(blob, base, text_end)], each region's bytes from its own
+  base. Each region is decoded by decode_cave() with the function starts that lie inside it; the results are merged by
+  absolute address (instructions, pools and switch tables of different regions cannot overlap). Problems are prefixed
+  with their region. A function start outside every region is a problem. -> decode_cave's dict plus "regions":
+  [(base, text_end)]."""
+  out = {"fixed": dict(fixed or {}), "insns": {}, "pools": {}, "tables": {}, "consts": [], "access": [], "branches": [],
+         "forbidden": [], "problems": [], "starts": [], "regions": []}
+  spans = []
+  for blob, base, text_end in parts:
+    if not (base < text_end and text_end - base <= len(blob)):
+      out["problems"].append(f"region {base:#x}-{text_end:#x}: {len(blob)} bytes do not cover it")
+      continue
+    if any(base < e and b < text_end for b, e in spans):
+      out["problems"].append(f"region {base:#x}-{text_end:#x} overlaps another region")
+      continue
+    spans.append((base, text_end))
+    r = decode_cave(blob, base, text_end, [s for s in func_starts if base <= s < text_end], fixed)
+    for k in ("insns", "pools", "tables"):
+      out[k].update(r[k])
+    for k in ("consts", "access", "branches", "forbidden"):
+      out[k] += r[k]
+    out["problems"] += [f"region {base:#x}: {p_}" for p_ in r["problems"]]
+    out["starts"] += r["starts"]
+    out["regions"].append((base, text_end))
+  for s in func_starts:
+    if not any(b <= s < e for b, e in spans):
+      out["problems"].append(f"function start {s:#x} lies in no decoded region")
+  out["starts"] = sorted(set(out["starts"]))
+  return out
+
+
 def const_byte_stores(blob, base, dec, lo, hi, ea_want):
   """Within [lo, hi): every byte store of a register holding a constant (mov #imm / movi20) to the address ea_want.
   Register state runs along straight-line code, is reset at every branch target, and is carried from a braf to each
@@ -601,10 +640,19 @@ class SymExec:
   K = 160
   CALLEE_SAVED = tuple(range(8, 15))
 
-  def __init__(self, blob, base, text_end, dec, func_starts, extern, flash_ro=None):
+  def __init__(self, blob, base, text_end, dec, func_starts, extern, flash_ro=None, more=(), windows=()):
     """extern: {address: name} of stock functions the cave may call or tail-jump to. flash_ro: [lo, hi) of cave flash
-    whose bytes are constant (code and rodata, NOT the calibration block): loads from there return the actual bytes."""
+    whose bytes are constant (code and rodata, NOT the calibration block): loads from there return the actual bytes.
+    Revision 3.3: more = ((blob, base, text_end, flash_ro_or_None), ...) further code regions (dec from
+    decode_regions over all of them, func_starts of all of them); a function ends at the next start or at its own
+    region's text_end. windows = ((lo, hi), ...) every declared cave code window: a constant call or jump target inside
+    one that is not an analysed function start is reported as an unanalysed cross-region transfer (unresolved and
+    incomplete). more=() and windows=() give exactly the single-region walk."""
     self.blob, self.base, self.text_end, self.dec = blob, base, text_end, dec
+    self.parts = [(base, blob, text_end, flash_ro or (base, text_end))]
+    for b2, base2, te2, ro2 in more:
+      self.parts.append((base2, b2, te2, ro2 or (base2, te2)))
+    self.windows = tuple(windows)
     self.insns, self.pools = dec["insns"], dec["pools"]
     self.fstarts = sorted(set(func_starts))
     self.fset = set(self.fstarts)
@@ -630,14 +678,31 @@ class SymExec:
   def func_end(self, f):
     import bisect
     i = bisect.bisect_right(self.fstarts, f)
-    return self.fstarts[i] if i < len(self.fstarts) else self.text_end
+    e = self.fstarts[i] if i < len(self.fstarts) else None
+    for b, _, te, _ in self.parts:                         # revision 3.3: never past the end of f's own region
+      if b <= f < te:
+        return te if e is None else min(e, te)
+    return self.text_end if e is None else e
 
   def _rom(self, ea, size, signed):
-    if ea is None or ea[0] != "c" or not (self.flash_ro[0] <= ea[1] and ea[1] + size <= self.flash_ro[1]):
+    if ea is None or ea[0] != "c":
       return None
-    o = ea[1] - self.base
-    v = int.from_bytes(self.blob[o:o + size], "big")
-    return _c(sx(v, 8 * size) if signed else v)
+    for b, blob, _, ro in self.parts:
+      if ro[0] <= ea[1] and ea[1] + size <= ro[1]:
+        o = ea[1] - b
+        v = int.from_bytes(blob[o:o + size], "big")
+        return _c(sx(v, 8 * size) if signed else v)
+    return None
+
+  def _cross(self, S, pc, v, what):
+    """Revision 3.3: a constant transfer target inside a declared cave window that is not an analysed function start."""
+    for lo, hi in self.windows:
+      if v is not None and lo <= v < hi and v not in self.fset:
+        S.unresolved.add((pc, what, 0, f"{what.lower()} into cave window {lo:#x}-{hi - 1:#x} at {v:#x}: not an analysed "
+                                       "function start (cross-region transfer not followed)"))
+        S.incomplete.add((v, "unanalysed cross-region transfer"))
+        return True
+    return False
 
   # ---- one state -----------------------------------------------------------------------------------------------------
   @staticmethod
@@ -954,7 +1019,8 @@ class SymExec:
       else:
         st["stk"].clear()
     else:
-      S.unresolved.add((pc, "CALL", 0, f"call target {tgt}"))
+      if not self._cross(S, pc, v, "CALL"):
+        S.unresolved.add((pc, "CALL", 0, f"call target {tgt}"))
       S.calls.add((pc, v))
       S.unknown_store = True
       st["stk"].clear()
@@ -1117,7 +1183,7 @@ class SymExec:
           S.merge(self.invoke(v, st))
         elif v is not None and v in self.extern:
           S.outs.add((pc, v))
-        else:
+        elif not self._cross(S, pc, v, "JUMP"):
           S.unresolved.add((pc, "JUMP", 0, f"jump target {tgt}"))
         continue
       if kind in ("ret", "rtv"):

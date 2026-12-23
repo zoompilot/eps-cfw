@@ -273,10 +273,29 @@ NOINLINE void tx_restart(void) {
 /* ================================================================================================ stage 0: magic === */
 
 /* Round 5 (review finding 2): the kept trip count; a broken pair counts as TC_TRIPS_MAX (no arming). */
+/* TC_BAND_A_V52_INIT is in V6's gen_consts.h only: without it this is V5.2's build. */
+#if defined(TK_COUNT_V52) || !defined(TC_BAND_A_V52_INIT)
+/* V5.2's form: V5.2's own build, and V6's reference build of V5.2's region 1 (build.sh, -DTK_COUNT_V52). GCC 15.2's SH-2A
+ * SMIN/SMAX split (sh.md:8841, no operand-overlap check) drops the t <= TC_TRIPS_MAX test from this source: the binary
+ * returns t for every consistent pair. */
 NOINLINE int32_t tk_count(void) {
   int32_t t = ST->tk;
   return ((t ^ ST->tk_cmp) == 0xFF && t <= TC_TRIPS_MAX) ? t : TC_TRIPS_MAX;
 }
+#else
+/* V6: the same function at the same size and address, with no min/max
+ * left to miscompile. One 16-bit read of the pair (tk at 0x1FC, tk_cmp at 0x1FD, big-endian: tk << 8 | tk_cmp; the
+ * offsets are pinned by gen_consts.h's _Static_asserts) and the legal set listed: (0, 0xFF) is 0, (1, 0xFE) is 1,
+ * every other pair TC_TRIPS_MAX, as the spec's tk_count reads them. The volatile keeps it one access. */
+_Static_assert(TC_TRIPS_MAX == 2, "tk_count lists the legal pairs below TC_TRIPS_MAX");
+NOINLINE int32_t tk_count(void) {
+  switch (*(volatile uint16_t *)&ST->tk) {
+    case 0x00FF: return 0;
+    case 0x01FE: return 1;
+    default: return TC_TRIPS_MAX;
+  }
+}
+#endif
 
 NOINLINE void stage_magic(void) {
   if (ST->magic == STATE_MAGIC) return;
@@ -1008,6 +1027,10 @@ static inline __attribute__((always_inline)) int32_t stage_assist(const struct t
  * (stage_loop wrote it), |d_pre| < 2^31 by the spec's width proof, x tw = +-1. */
 /* the band and stall tables are code constants read through interp_floor's calibration-relative offset (the
  * subtraction wraps mod 2^32, so CAL_ADDR + off is the table's own address) */
+#if defined(TK_COUNT_V52) && defined(TC_BAND_A_V52_INIT)      /* V6's reference build of V5.2's region 1 (build.sh); V5.2's own header has V5.2's row already */
+#undef TC_BAND_A_INIT
+#define TC_BAND_A_INIT TC_BAND_A_V52_INIT
+#endif
 static const int32_t TC_BAND_T[N_SPD] = TC_BAND_A_INIT, TC_STALL_T[N_SPD] = TC_STALL_A_INIT;
 #define TC_TAB(t) ((uint32_t)(t) - (uint32_t)CAL_ADDR)
 static inline __attribute__((always_inline)) int32_t track_check(const struct tick_in *in, int32_t theta_a, int32_t s, int32_t gain, int32_t taper_k) {

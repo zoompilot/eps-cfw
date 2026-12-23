@@ -26,6 +26,9 @@ Checkpoints (PCs from the listing [read]):
   revision 2.5, per image: the address the seed hook literal (consts.SEED_HOOK_LITERAL) holds in that image (stock:
   0x4B734 itself; M1: the seed entry) and consts.SEED_HOOK_STOCK 0x4B734, so a run shows the seed hook being reached
   and the stock function still being called through it
+  V5.3: every boot run records coverage over the whole flash (0..0x60000): executed_pcs, cave2_pcs (0x5B1CC-0x5BFFF)
+  and erased_pcs. Any executed PC that reads 0xFFFF fails `boot` (exit 1). variants adds cave2_flip and cal53_flip
+  when the image carries region 2 (both inside SUM-16).
 """
 import argparse
 import hashlib
@@ -66,6 +69,19 @@ SUM_BAD_STOP = 3
 
 def sha(b):
   return hashlib.sha256(b).hexdigest()
+
+
+COV_TOP = 0x60000   # V5.3: coverage over the whole flash, so an executed PC in region 2 or on erased flash is seen
+
+
+def erased_guard(cov, img):
+  """V5.3: the executed PCs of a boot run (cpu.cov_on(COV_TOP)). With exceptions on, an erased PC (0xFFFF) is silent:
+  the general illegal-instruction exception runs the application's handler. Every executed PC must read as code."""
+  pcs = [2 * i for i in range(COV_TOP // 2) if cov[i]]
+  erased = [p for p in pcs if img[p:p + 2] == b"\xff\xff"]
+  r2 = [p for p in pcs if B.CR.R2_WINDOW[0] <= p < B.CR.R2_WINDOW[1]]
+  return {"executed_pcs": len(pcs), "erased_pcs": [hex(p) for p in erased],
+          "cave2_pcs": {"n": len(r2), "lo": hex(min(r2)) if r2 else None, "hi": hex(max(r2)) if r2 else None}}
 
 
 def spec_mods():
@@ -121,6 +137,13 @@ def variants(test_img, outdir):
   struct.pack_into(">H", img, 0x5FF80, B.sum16(img))
   emit("cal_corrupt_resealed", bytes(img), f"calibration byte {C_ADDR + 0x100:#x} bit 0 flipped, CAL_ID and sum_fix NOT updated, "
        "image SUM-16 re-sealed: the boot checks pass, the cave's own calibration check must refuse")
+  if B.CR.check_image(base, C):     # V5.3: region 2 and cal53 lie inside SUM-16 (outside CRC A/B)
+    img = bytearray(base)
+    img[B.CR.R2_ORG + 0x10] ^= 0x01
+    emit("cave2_flip", bytes(img), f"region-2 byte {B.CR.R2_ORG + 0x10:#x} bit 0 flipped after sealing; nothing re-sealed")
+    img = bytearray(base)
+    img[B.CR.CAL53_ADDR + 4] ^= 0x01
+    emit("cal53_flip", bytes(img), f"cal53 byte {B.CR.CAL53_ADDR + 4:#x} bit 0 flipped after sealing; nothing re-sealed")
   json.dump({"base": os.path.basename(test_img), "base_sha256": sha(base), "variants": out},
             open(os.path.join(outdir, "manifest.json"), "w"), indent=1, sort_keys=True)
   for k, v in out.items():
@@ -163,6 +186,7 @@ def boot(img_path, ms, seg, uds_at=None, plain=False):
     replay.fill_capture_gaps = orig
   cpu = b.cpu
   rd = cpu.read
+  cov = cpu.cov_on(COV_TOP)
   ev = {"first": {}, "count": {s: 0 for s in stops}, "crc_a": [], "crc_b": [], "fault_set": []}
 
   def on_stop(bb, pc):
@@ -205,7 +229,7 @@ def boot(img_path, ms, seg, uds_at=None, plain=False):
          "fault_set": [(round(t, 4), hex(v)) for t, v in ev["fault_set"]],
          "fault_word_end": hex(rd(FAULT_WORD, 4)), "residue_tx_end": hex(rd(RESIDUE_TX, 4)),
          "pc_end": hex(cpu.s.pc), "sum_hang": ev.get("sum_hang"),
-         "tx_ids": {}, "uds": None}
+         "tx_ids": {}, "uds": None, **erased_guard(cov, img)}
   for t_, j, mb in tx:
     res["tx_ids"][str(j)] = res["tx_ids"].get(str(j), 0) + 1
   # TX payloads per mailbox: the distinct data bytes before and after the first CRC fault (or the last 1 s)
@@ -237,6 +261,7 @@ def boot_plain(img_path, ms, F, stops=STOPS):
   periph.EEPROM_ERASED_READ = 0xFF
   b = BT.Boot(img_path, target="mazda-cx5", sram_path=SRAM, stops=list(stops))
   rd = b.cpu.read
+  cov = b.cpu.cov_on(COV_TOP)
   ev = {"first": {}, "count": {s_: 0 for s_ in stops}}
 
   def on_stop(bb, pc):
@@ -265,7 +290,7 @@ def boot_plain(img_path, ms, F, stops=STOPS):
           "first": {hex(k): round(v, 6) for k, v in sorted(ev["first"].items())},
           "count": {hex(k): v for k, v in ev["count"].items()}, "sum_hang": ev.get("sum_hang"),
           "fault_word_end": hex(rd(FAULT_WORD, 4)), "pc_end": hex(b.cpu.s.pc),
-          "wdt": {"started": b.m.wdt.started, "fired": b.m.wdt.fired}}
+          "wdt": {"started": b.m.wdt.started, "fired": b.m.wdt.fired}, **erased_guard(cov, img)}
 
 
 def uds_collect(tx, F, uds_at, can):
@@ -385,6 +410,9 @@ def main():
     json.dump(res, open(x.json, "w"), indent=1)
     for r in res:
       print(json.dumps(r))
+    bad = [(r["img"], r["erased_pcs"][:4]) for r in res if r["erased_pcs"]]
+    if bad:                         # V5.3: an executed PC on erased flash (0xFFFF) fails the run
+      raise SystemExit(f"FAIL erased flash executed: {bad}")
   else:
     loopsum(x.pkls)
 

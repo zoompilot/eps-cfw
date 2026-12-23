@@ -33,6 +33,8 @@ import angle_ref_mazda as A  # noqa: E402
 import consts as C  # noqa: E402
 sys.path.insert(0, os.path.join(FW, "gen"))
 import entries as ENT  # noqa: E402
+sys.path.insert(0, FW)
+import cave_regions as CR  # noqa: E402  V5.3: region 2 and cal53 placement (the one definition)
 ENTRIES = {e["name"]: e for e in ENT.entries(C)}
 import hashlib  # noqa: E402
 SPEC_ID = {"spec_dir": SPEC, "consts_sha256": hashlib.sha256(open(os.path.join(SPEC, "consts.py"), "rb").read()).hexdigest(),
@@ -42,6 +44,8 @@ print(SPEC_LINE, file=sys.stderr, flush=True)
 
 M32 = 0xFFFFFFFF
 RAM0, RAMN = 0xFFF80000, 0x10000
+# rc4 pass timer: TCNT_1 (0xFFFF8386) as a plain input cell, the 16 bytes around it (no timer model: the harness writes it)
+PER0, PERN = 0xFFFF8380, 0x10
 RET = 0x4BAF0                 # erased flash below the cave, never executed: return address / stop
 TRAMP_RET = C.LKAS_OUTPUT     # the trampoline's tail jump
 CAN_TX = 0x38AA4
@@ -94,6 +98,12 @@ assert [(a, k) for _, (o, k, a) in TICK_IN.items() if a is not None] == list(A.S
 _offs = [o for _, (o, k, a) in TICK_IN.items() if a is not None]
 assert _offs == sorted(_offs), "TICK_IN offsets not in SNAPSHOT order"
 STOCK_INPUTS = sorted({(addr, A.SIZE[k]) for _, (o, k, addr) in TICK_IN.items() if addr is not None})
+# Revision 3.3: the stock cells stage_v53 and the K latch read directly during the tick (consts.V53_READS,
+# V53_READS_LATCH), outside the snapshot. A harness that copies the stock inputs into the spec's Mem must copy these
+# too, or the spec runs on its V53_DEFAULTS (m_offset 0) while the firmware reads the real cell.
+V53_INPUTS = (sorted({(a, A.SIZE[k]) for a, k in C.V53_READS + C.V53_READS_LATCH}) if getattr(C, "v53_on", lambda: False)() else [])   # R11: a V5.2 spec has no v53_on
+assert not {a for a, _ in V53_INPUTS} & {a for a, _ in STOCK_INPUTS}, "a V5.3 direct read is also a snapshot cell"
+STOCK_INPUTS = sorted(STOCK_INPUTS + V53_INPUTS)
 FMT = {"u8": ">B", "s8": ">b", "u16": ">H", "s16": ">h", "u32": ">I", "s32": ">i"}
 
 
@@ -107,12 +117,97 @@ def s32(v):
 
 
 def syms_of(outdir):
-  syms = {}
-  for line in open(os.path.join(outdir, "cave.nm")):
-    p = line.split()
-    if len(p) == 3:
-      syms[p[2]] = int(p[0], 16)
-  return syms
+  """cave.nm, plus region 2's symbols when the build has one (cave_regions.syms)."""
+  return CR.syms(outdir)
+
+
+class Cave(bytes):
+  """Region 1's bytes (cave.bin, what every harness calls cave_bin) carrying all of the build's regions
+  (cave_regions.load): make_image places region 2 and cal53 (V6: and region 3 and cal6) from .regions. .extra
+  (V6) holds the build's regions.json rows after region 1 (cave_regions.extra_regions). A plain bytes object is
+  region 1 alone."""
+  regions = None
+  extra = None
+
+
+def extra_regions_of(cave):
+  """V6: the cave_regions.extra_regions rows ({name, org, end, run, guards, cal, ...}) of every region after region
+  1 that `cave` carries, one per loaded region, in order ([] for region 1 alone). A cave from load_cave brings its
+  build's regions.json rows (.extra); a cave whose .regions were set by hand gets the rows its origins name (R2_ORG:
+  r2, an R3_ORGS origin: r3, which needs a V6 spec), through the same cave_regions checks. Rows and loaded regions
+  must agree one for one in origin and length, else CaveRegionError: a region is never dropped or invented here."""
+  regs = list(getattr(cave, "regions", None) or ())[1:]
+  ext = getattr(cave, "extra", None)
+  if ext is None:
+    rows = [{"name": "r1", "org": CR.R1_ORG}]
+    for org, data in regs:
+      nm = "r2" if org == CR.R2_ORG else "r3" if org in CR.R3_ORGS else f"unknown@{org:#x}"
+      rows.append({"name": nm, "org": org, "length": len(data), "end_limit": CR.R2_END if nm == "r2" else CR.R3_END})
+    ext = CR.extra_regions({"regions": rows}, C)
+  got = [(e["org"], e["length"]) for e in ext]
+  want = [(org, len(data)) for org, data in regs]
+  if got != want:
+    raise CR.CaveRegionError(f"regions.json declares {[(e['name'], hex(o), n) for e, (o, n) in zip(ext, got)]} after "
+                             f"region 1, loaded {[(hex(o), n) for o, n in want]}")
+  return ext
+
+
+def default_cal6():
+  """V6: the cal6 block a bare-core image carries when the caller names none: consts.serialise_cal6(None) (the
+  stock-equal block cave_regions.cal_blocks and AngleRef(cal6=None) use). Needs a V6 spec."""
+  if CR.layout6(C) is None:
+    raise CR.CaveRegionError("a cal6 block needs a V6 spec (consts.REV6; V6=1 in the environment)")
+  b = C.serialise_cal6(None)
+  if len(b) != CR.CAL6_LENGTH:
+    raise CR.CaveRegionError(f"serialise_cal6 gave {len(b)} bytes, want {CR.CAL6_LENGTH}")
+  return b
+
+
+def load_cave(outdir):
+  """The cave of a build directory: cave.bin, and cave2.bin when present (refused if region 1 names region 2 and no
+  region 2 exists, or region 2 exists and nothing calls it). V6: cave3.bin too (cave_regions.load, V6 spec only),
+  and .extra = the build's regions.json rows after region 1, checked against what was loaded."""
+  regs = CR.load(outdir, C)
+  c = Cave(regs[0][1])
+  c.regions = regs
+  c.extra = CR.extra_regions(outdir, C)   # V6: the build's own declaration (r2; r3 under a V6 spec)
+  extra_regions_of(c)                     # V6: refused unless it names exactly the loaded regions
+  return c
+
+
+def place_region2(img, cave, cal53=None, cal6=None):
+  """V5.3: put region 2 and the cal53 block into img (a bytearray holding stock there) when the cave has a region 2.
+  cal53 None = the block of consts.cal_values() (the bare-core harnesses carry only a main calibration blob). Refuses
+  a plain region-1 blob that names region 2 (it would execute erased flash). Returns True iff region 2 was placed.
+  V6: every region after region 1 the cave carries (extra_regions_of: region 2, and region 3 under a V6 spec), each
+  with its calibration block (cal53 for r2; cal6 for r3: cal6 None = default_cal6()), and each region's whole erased
+  run copied back (guards included). A two-region cave places exactly what it did before. Kept under this name:
+  every caller and test patch uses it."""
+  regs = cave.regions if getattr(cave, "regions", None) else [(CR.R1_ORG, bytes(cave))]
+  if regs[0][1] != bytes(cave):
+    raise CR.CaveRegionError("cave bytes differ from their region 1")
+  # V6: every loaded region is placed below, so a third one is declared placed (was: CR.check_regions(regs, C))
+  CR.check_regions(regs, C, r3=len(regs) > 2)
+  ext = extra_regions_of(cave) if len(regs) > 1 else []   # V6
+  if cal6 is not None and not any(e["name"] == "r3" for e in ext):
+    raise CR.CaveRegionError("a cal6 block was given but the cave has no region 3")
+  if len(regs) == 1:
+    return False
+  # V6: was b53 = ...; r2 = CR.place(bytes(img), [regs[1]], [(CR.CAL53_ADDR, b53)]); img[R2_WINDOW] = r2[R2_WINDOW]
+  blocks = []
+  for e in ext:
+    if e["cal"] is None:      # region 4 has no block of its own
+      continue
+    nm, addr, n = e["cal"]
+    if nm == "cal53":
+      blocks.append((addr, CR.default_cal53(C) if cal53 is None else bytes(cal53)))
+    else:
+      blocks.append((addr, default_cal6() if cal6 is None else bytes(cal6)))
+  placed = CR.place(bytes(img), list(regs[1:]), blocks)
+  for e in ext:
+    lo, hi = e["run"]
+    img[lo:hi] = placed[lo:hi]
+  return True
 
 
 class CaveEmu:
@@ -124,7 +219,9 @@ class CaveEmu:
     self.cpu = sh2a.CPU(flat=False, exceptions=False)
     self.flash = self.cpu.add_region(0, self.img, readonly=True)
     self.ram = self.cpu.add_region(RAM0, b"", size=RAMN)
-    self.cov = self.cpu.cov_on(0x50000) if cov else None
+    self.per = self.cpu.add_region(PER0, b"", size=PERN)    # rc4: TCNT_1's cell
+    self.cov = self.cpu.cov_on(0x60000) if cov else None      # V5.3: the whole flash (region 2 at 0x5B200)
+    CR.check_image(self.img, C)    # V5.3: a region-1 literal into region 2 must find region 2 loaded
     self.cpu.stops([RET, CAN_TX, TRAMP_RET, SEED_STUB, SEED_RET])
     self.stub_calls = []           # revision 2.5: (r11, r14, sp) at each entry of the 0x4B734 stub
     if wwatch:
@@ -137,12 +234,20 @@ class CaveEmu:
   # ---- RAM ---------------------------------------------------------------------------------------------------------
   def clear(self):
     ctypes.memset(self.ram, 0, RAMN)
+    ctypes.memset(self.per, 0, PERN)
 
   def wr_bytes(self, addr, data):
+    if PER0 <= addr < PER0 + PERN:
+      o = addr - PER0
+      self.per[o:o + len(data)] = list(data)
+      return
     o = addr - RAM0
     self.ram[o:o + len(data)] = list(data)
 
   def rd_bytes(self, addr, n):
+    if PER0 <= addr < PER0 + PERN:
+      o = addr - PER0
+      return bytes(self.per[o:o + n])
     o = addr - RAM0
     return bytes(self.ram[o:o + n])
 
@@ -158,6 +263,8 @@ class CaveEmu:
     for a, v in mem.b.items():
       if RAM0 <= a < RAM0 + RAMN:
         self.ram[a - RAM0] = v
+      elif PER0 <= a < PER0 + PERN:
+        self.per[a - PER0] = v
 
   def flash_xor(self, addr, x):
     """Revision 2.4 harness input cal_poke: flip bits of the calibration in flash under the running cave (the CPU's
