@@ -26,6 +26,10 @@ A file fails if:
   2. it is binary (holds a NUL byte or is not UTF-8) and 64 KiB or larger.
 A gzip file is checked by what it holds: it is decompressed and the rules above apply to the content (the compressed
 bytes say nothing either way). A gzip file that does not decompress fails.
+A PDF is checked the same way: each stream is unpacked and has to pass rule 1, and so does what is left outside the
+streams, which also has to pass rule 2 (less the header's comment of four high bytes). A stream in another packing than
+Flate, or one that does not unpack, fails. In an embedded TrueType font a run with one byte that isn't zero is padding
+and passes: every font has such runs, and so does the stock image.
 Exit 0 only if no file fails. Every hit is printed with the file, the encoding, the offset in the decoded stream and
 the stock address it equals.
 """
@@ -36,6 +40,7 @@ import os
 import re
 import subprocess
 import sys
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STOCK_SHA256 = "a7cb3861d8477bf17005695272feeb0a875b9ddba7be82d2e68b6358f7d6528c"
@@ -146,23 +151,61 @@ def check_file(path, idx):
     except (OSError, EOFError) as e:
       return [f"gzip file that does not decompress: {e}"]
     return [f"in the gzip content: {x}" for x in check_bytes(inner, idx)]
+  if data[:5] == b"%PDF-":
+    return check_pdf(data, idx)
   return check_bytes(data, idx)
 
 
-def check_bytes(data, idx):
+PDFSTREAM = re.compile(rb"stream\r?\n")
+
+
+def check_pdf(data, idx):
+  problems, outside = [], []
+  mark = re.match(rb"%PDF-\d\.\d\r?\n%[\x80-\xff]{4}\r?\n", data)
+  end = mark.end() if mark else 0
+  while m := PDFSTREAM.search(data, end):
+    head = data[end:m.start()]
+    outside.append(head)
+    head = head[head.rfind(b" obj") + 1:]
+    stop = data.find(b"endstream", m.end())
+    if stop < 0:
+      return problems + [f"PDF stream at {m.start():#x} has no end"]
+    body, end = data[m.end():stop], stop + len(b"endstream")
+    if b"/Filter" in head:
+      if not re.search(rb"/Filter\s*(/FlateDecode|\[\s*/FlateDecode\s*\])", head) or b"/DecodeParms" in head:
+        problems.append(f"PDF stream at {m.start():#x} is not plain Flate")
+        continue
+      d = zlib.decompressobj()
+      try:
+        inner = d.decompress(body)
+      except zlib.error as e:
+        problems.append(f"PDF stream at {m.start():#x} does not unpack: {e}")
+        continue
+      if not d.eof or d.unused_data.strip(b"\r\n"):
+        problems.append(f"PDF stream at {m.start():#x} is cut short or has bytes after its end")
+      body = inner
+    font = b"/Length1" in head and body[:4] == b"\0\1\0\0"
+    problems += [f"in the PDF stream at {m.start():#x}: {x}" for x in check_bytes(body, idx, limit=False, padding=font)]
+  outside.append(data[end:])
+  return problems + [f"in the PDF outside its streams: {x}" for x in check_bytes(b"".join(outside), idx)]
+
+
+def check_bytes(data, idx, limit=True, padding=False):
   problems = []
   try:
     text = data.decode("utf-8")
     binary = "\0" in text
   except UnicodeDecodeError:
     text, binary = None, True
-  if binary and len(data) >= BIN_LIMIT:
+  if limit and binary and len(data) >= BIN_LIMIT:
     problems.append(f"binary file of {len(data)} bytes (limit {BIN_LIMIT})")
   streams = [("raw", data)]
   if text is not None:
     streams += list(hex_streams(text)) + list(dec_streams(text)) + list(lst_streams(text))
   for name, s in streams:
     for off, a, k in hits_in(s, idx, MIN):
+      if padding and k - s[off:off + k].count(0) == 1:
+        continue
       problems.append(f"{name}: {k} bytes at stream offset {off:#x} equal stock {a:#07x}..{a + k - 1:#07x} "
                       f"[{hit_class(s[off:off + k])}]: {s[off:off + min(k, 24)].hex()}{'...' if k > 24 else ''}")
   return problems
@@ -172,6 +215,10 @@ def selftest(idx):
   """Positive controls: stock bytes in each encoding must be caught; a clean file must pass. Uses no fixed stock
   bytes: it takes them from the image you pass (a code area and a boot-block area)."""
   import tempfile
+
+  def pdf(filt, body):
+    return b"%PDF-1.4\n1 0 obj\n<</Length " + str(len(body)).encode() + filt + b">> stream\n" + body + b"\nendstream\nendobj\n"
+
   b, boot = IMG[0x49040:0x49054], IMG[0x3BF0:0x3C04]
   cases = {
     "raw.bin": b"xx" + b + b"yy",
@@ -185,8 +232,17 @@ def selftest(idx):
     "big.bin": bytes(range(256)) * 256 + b"\0",
     "hex.json.gz": gzip.compress(("{\"x\": \"" + b.hex() + "\"}\n").encode()),
     "bigbin.gz": gzip.compress(bytes(range(256)) * 256 + b"\0"),
+    "flate.pdf": pdf(b"/Filter /FlateDecode", zlib.compress(b"xx" + b + b"yy")),
+    "flatehex.pdf": pdf(b"/Filter /FlateDecode", zlib.compress(b.hex().encode())),
+    "plain.pdf": pdf(b"", b"xx" + b + b"yy"),
+    "outside.pdf": pdf(b"", b"text") + b"%" + b,
+    "otherfilter.pdf": pdf(b"/Filter /DCTDecode", b"text"),
+    "font.pdf": pdf(b"/Filter /FlateDecode /Length1 99", zlib.compress(b"\0\1\0\0" + b)),
+    "after.pdf": pdf(b"/Filter /FlateDecode", zlib.compress(b"text") + b"more"),
   }
   bad = 0
+  clean = {"clean.txt (15-byte runs)": (b[:15].hex() + "\n" + boot[:15].hex() + "\n").encode(),
+           "clean.pdf (15-byte run)": pdf(b"/Filter /FlateDecode", zlib.compress(b[:15]))}
   with tempfile.TemporaryDirectory() as td:
     for name, data in cases.items():
       p = os.path.join(td, name)
@@ -194,11 +250,12 @@ def selftest(idx):
       caught = bool(check_file(p, idx))
       print(f"selftest {name}: {'caught' if caught else 'MISSED'}")
       bad += not caught
-    p = os.path.join(td, "clean.txt")
-    open(p, "w").write(b[:15].hex() + "\n" + boot[:15].hex() + "\n")
-    ok = not check_file(p, idx)
-    print(f"selftest clean.txt (15-byte runs): {'passes' if ok else 'FLAGGED'}")
-    bad += not ok
+    for name, data in clean.items():
+      p = os.path.join(td, "clean")
+      open(p, "wb").write(data)
+      ok = not check_file(p, idx)
+      print(f"selftest {name}: {'passes' if ok else 'FLAGGED'}")
+      bad += not ok
   return bad
 
 
