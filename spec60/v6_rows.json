@@ -1,0 +1,20 @@
+{
+  "status": "the only place where the raised rows are written. Change them here, never in consts.py or a test.",
+  "ceil6_kmh": [20, 40, 45, 60, 80, 120],
+  "rom_kmh": [20, 40, 45, 50, 60, 80, 100, 110, 120],
+  "default": "G4_1850",
+  "sets": {
+    "G4_1850": {"source": "V6's raised table, with V5.2's own angle row at every speed. Release step 9", "ceil6": [1850, 1417, 1213, 1156, 1065, 733], "rom": [1887, 1445, 1238, 1216, 1180, 1087, 917, 862, 862], "rom_kmh": [20, 40, 45, 50, 60, 80, 100, 110, 120], "raise_ends_raw": 210, "table_rules_from_raw": null, "clamp_row": {"file": "clamp_row_v52.json", "sha256": "449b88226209d0d3786ff71820a25052c0e06b287a824e5c2de4dbddb8ff96ef"}, "test_only": true},
+    "TEST2": {"source": "a second set for the tests only, never for an image", "ceil6": [1724, 1379, 1150, 1150, 980, 740], "rom": [1725, 1379, 1180, 1175, 1175, 1000, 900, 862, 862], "table_rules_from_raw": null, "clamp_row": {"file": "clamp_row_v52.json", "sha256": "449b88226209d0d3786ff71820a25052c0e06b287a824e5c2de4dbddb8ff96ef"}}
+  },
+  "rate": {
+    "source": "for the axis with 45 km/h; nothing reads the row",
+    "counts": [1500, 1500, 1364, 909, 909, 909]
+  },
+  "gains": {
+    "kpi_q16": [11306, 11306, 56530, 113060, 113060, 113060],
+    "kpo_q16": [171080, 177660, 42112, 29610, 38164, 49350],
+    "source": "every gain word is V5.2's"
+  },
+  "image_no": 125
+}

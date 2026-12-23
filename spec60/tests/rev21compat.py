@@ -1,0 +1,1 @@
+../../spec30/tests/rev21compat.py

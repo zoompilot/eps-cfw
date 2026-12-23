@@ -1,0 +1,1 @@
+../../spec30/tests/r8_props.py
