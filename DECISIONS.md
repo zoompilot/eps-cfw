@@ -199,8 +199,8 @@ Owner session sign-off, 2026-12-17, given in the conversation. Approved:
 - **V5.2's law and angle limit stay.** Only the torque ceiling and the checks differ. The slew is
   V5.2's too: a faster one below 60 km/h was tried and dropped, and its row in the calibration isn't read.
 - **The stock torque table is raised too, with its monitor's copy.** Otherwise stock's own limit would cut the raise.
-  The copy is in block 0x10000. Accepted: no unit had been seen to erase that block (README, "Changes to
-  flash"). One has since, on 2026-12-22, and was driven the same day.
+  The copy is in block 0x10000. Accepted: no unit had been seen to erase that block (README,
+  "Known gaps"). One has since, on 2026-12-22, and was driven the same day.
 - **After a fault, off until restart.** A check that trips once may have found a broken unit. V5.2 tries again after
   about a second.
 - **Checks act on the second wrong tick within 0.1 s**, so that one glitch doesn't end the steering.
@@ -212,7 +212,7 @@ Owner session sign-off, 2026-12-17, given in the conversation. Approved:
   file and the list with its logs.
 - **No two images alike.** openpilot knows an image by BUILD and CAL_ID. `builder/v6_register.py` refuses a second image
   with the same pair and other bytes.
-- **Accepted with it:** the rows not met and not run (README, "Where it stands").
+- **Accepted with it:** the rows not met and not run (`builder/v6_fixed_list.py`).
 
 ## Known limits (open)
 
