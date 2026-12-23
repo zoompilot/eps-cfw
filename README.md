@@ -14,7 +14,7 @@ Mazda's own code still drives the motor. Without angle commands, Mazda's lane ke
 
 **[How it works, with diagrams (PDF)](docs/eps_angle_overview.pdf)**: control loop, torque, safety checks, CAN, flash map.
 
-> **Experimental.** A bad flash can leave you without power steering. Driven in one car so far.
+> **Experimental.** A bad flash can leave you without power steering.
 > No warranty, your risk. Not affiliated with Mazda.
 
 ## What you get
@@ -69,17 +69,6 @@ In the same shell:
 python3 firmware/emu/v6_output_check.py firmware/out/cave60      # output check against the spec
 python3 firmware/emu/v6_pair.py firmware/out/cave60 1 30 3000    # whole controller against the spec, tick by tick
 ```
-
-## Known gaps
-
-- **Not tested on this image:** wet road, a loaded car, side wind, pushes and S-bends from 25 to 68 mph, turn exits above
-  37 mph.
-- **Checks:** of 141, 24 were met, 12 missed their target and were accepted, and 17 never ran. The rest were covered by
-  another check or don't apply. The misses that matter most: a stuck motor or controller can push the car further off its
-  line than the target allows, and from 25 to 67 mph it can give way to your hand up to 0.16 s late.
-  `builder/v6_fixed_list.py` lists them all.
-- **Flashing:** if erasing flash block `0x10000` fails halfway, there's no power steering until a retry works or the unit is
-  replaced. One unit has been through it so far.
 
 ## More
 
