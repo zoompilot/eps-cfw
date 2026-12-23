@@ -1219,3 +1219,7 @@ Checked (spec30/tests/test_rev27.py):
   resolution).
 - **Panda.** mazda_angle.h reads only the fast frame's flags and counter, never THETA; its angle limits use the SAS
   (0x082). Its margins do not depend on the trim.
+
+# V6 (BUILD 0x16)
+
+V6 has its own spec folder: `spec60/ERRATA.md`.

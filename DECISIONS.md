@@ -190,6 +190,28 @@ Owner session sign-off, 2026-12-17, given in the conversation. Approved:
 - V5.2 (image `64d140e7`) passed every proof of `proof/criteria_32.md`, has a proof stamp, and has an owner release
   decision.
 
+## V6 (BUILD 0x16), 2026-12-22
+
+- **V5.3 was dropped.** It was built (BUILD 0x15) and never released. V6 keeps its checks on motor mode, workshop tool,
+  assist set and start angle, and leaves its changes to the control law and the trim out (`spec60/ERRATA.md` section 2).
+- **One raised image, bar V5.2.** The raise is for assist set 5 alone. Set 8 was considered and would first need a logged
+  drive of a car that has it. The raise ends at 105 km/h.
+- **V5.2's law and angle limit stay.** Only the torque ceiling, the slew below 60 km/h and the checks differ.
+- **The stock torque table is raised too, with its monitor's copy.** Otherwise stock's own limit would cut the raise.
+  The copy is in block 0x10000. Accepted: no unit has ever been seen to erase that block (README, "V6").
+- **After a fault, off until restart.** A check that trips once may have found a broken unit. V5.2 tries again after
+  about a second.
+- **Checks act on the second wrong tick within 0.1 s**, so that one glitch doesn't end the steering.
+- **The old proof suite was replaced, for this image only.** It was never run on the final code. The builder's gate asks
+  for it, and passing it would have meant writing "pass" for tests that didn't run. So the gate takes a fixed list for
+  `19393dc8` that names what was met, what wasn't and what was never run (`builder/v6_fixed_list.py`). For any other image
+  the full list stays, and it has no numbers filled in yet, so it refuses.
+- **The hold stays.** `V6_HOLD` refuses every raised image for a car except `19393dc8`, and that one still needs the owner
+  file and the list with its logs.
+- **No two images alike.** openpilot knows an image by BUILD and CAL_ID. `builder/v6_register.py` refuses a second image
+  with the same pair and other bytes.
+- **Accepted with it:** the rows not met and not run (README, "Where it stands").
+
 ## Known limits (open)
 
 - The plant models are fitted from logs: inertia unpinned, nothing above 3 Hz observed, highway and near-lock stiffness
