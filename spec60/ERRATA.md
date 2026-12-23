@@ -8,7 +8,8 @@ See the LICENSE.md file in the root directory for more details.
 # V6 (BUILD 0x16, 2026-12-22)
 
 What V6 adds to V5.2. Everything V6 takes over is in `spec30/ERRATA.md` (revisions 2.2 to 3.2) and `spec30/protocol_m1.md`.
-The numbers are in `consts.py`; this file says what they are for. V6 has only run in the emulator, never in a car.
+The numbers are in `consts.py`; this file says what they are for. V6 was first
+driven on 2026-12-22, in one car.
 
 V5.3 (BUILD 0x15, revision 3.3) was dropped and never released. Parts of its code are in V6 (section 2), so names with
 `33` and `v53` stay. `consts.set_rev6(False)` is that base. It isn't a version, and nothing here builds it.
@@ -44,7 +45,8 @@ The table's copy at 0x1D11A is in flash block 0x10000, which no earlier version 
 - **Only with assist set 5.** The code has its own list (`QUAL_SETS`), and `cal6` has a mask. With any other set, and
   from 105 km/h up, V5.2's torque limit applies. An invalid `cal6` block does the same; it doesn't end the steering.
 - **Ceiling** by speed (`v6_rows.json`, set `G4_1850`), never under 862 counts, and never over stock's own limit word.
-- **Slew:** `rl6`, 5296 (stock's 909 counts/s) from 60 km/h up, faster below. The slew monitor has its own row, `MON6`.
+- **Slew:** V5.2's at every speed, 5296 (stock's 909 counts/s), and so is the slew monitor. `cal6` still holds a faster row,
+  `rl6`, and `consts.py` a monitor row, `MON6`. The firmware acts on neither: a faster rise was tried and dropped.
 - **Letting go:** a slot over 1728 is taken down in steps of 9 instead of 8, so every release still ends within 216 ticks.
 - **Edge of the allowed angle:** output that pushes the wheel further out fades to 0 near the angle limit
   (`taper_v6`, `mul_shr14_env`), and the monitor refuses it beyond (`slew_ok_v6`).

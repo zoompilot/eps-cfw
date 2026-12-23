@@ -196,9 +196,11 @@ Owner session sign-off, 2026-12-17, given in the conversation. Approved:
   assist set and start angle, and leaves its changes to the control law and the trim out (`spec60/ERRATA.md` section 2).
 - **One raised image, bar V5.2.** The raise is for assist set 5 alone. Set 8 was considered and would first need a logged
   drive of a car that has it. The raise ends at 105 km/h.
-- **V5.2's law and angle limit stay.** Only the torque ceiling, the slew below 60 km/h and the checks differ.
+- **V5.2's law and angle limit stay.** Only the torque ceiling and the checks differ. The slew is
+  V5.2's too: a faster one below 60 km/h was tried and dropped, and its row in the calibration isn't read.
 - **The stock torque table is raised too, with its monitor's copy.** Otherwise stock's own limit would cut the raise.
-  The copy is in block 0x10000. Accepted: no unit has ever been seen to erase that block (README, "V6").
+  The copy is in block 0x10000. Accepted: no unit had been seen to erase that block (README, "Changes to
+  flash"). One has since, on 2026-12-22, and was driven the same day.
 - **After a fault, off until restart.** A check that trips once may have found a broken unit. V5.2 tries again after
   about a second.
 - **Checks act on the second wrong tick within 0.1 s**, so that one glitch doesn't end the steering.

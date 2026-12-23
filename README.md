@@ -7,13 +7,19 @@ See the LICENSE.md file in the root directory for more details.
 
 # eps-cfw
 
-Custom firmware for the power steering unit in the 2022-2025 Mazda CX-5. It adds an angle-steering mode for
-[zoompilot](https://github.com/zoompilot/zoompilot): openpilot sends the angle it wants, and the steering unit holds
-it. The stock torque steering is untouched. With normal openpilot messages it behaves exactly like stock.
+Angle control on the stock power steering unit (EPS) of the 2022-2025 Mazda CX-5, for
+[zoompilot](https://github.com/zoompilot/zoompilot).
 
-**This is experimental.** Testers now drive it on their cars, under supervision, as V3 to V5.2. That doesn't make it
-finished or safe: flashing steering firmware can leave you without power steering, and the firmware can still be wrong.
-You carry the risk; it ships with no warranty.
+It is Mazda's firmware with a patch that moves the steering loop into the EPS, close to the motor and its sensors.
+openpilot sends a target angle and our controller tracks it at 250 Hz. Mazda's own output code still drives the motor.
+Without angle commands, Mazda's lane keep works as usual, at Mazda's limits.
+
+**[Overview with diagrams (PDF, 4 pages)](docs/eps_angle_overview.pdf)**: how V6 works, its torque, safety checks, CAN
+frames and flash changes.
+
+**This is experimental.** Testers drive V3 to V5.2 on their cars, under supervision. V6 was first driven on 22 December
+2026, in one car. That doesn't make any of it finished or safe: flashing steering firmware can leave you without power
+steering, and the firmware can still be wrong. You carry the risk; it ships with no warranty.
 
 **This is an independent project.** It is not affiliated with or endorsed by Mazda.
 
@@ -26,10 +32,17 @@ You carry the risk; it ships with no warranty.
 | V5 | 3.0 | `0x12` | `cal_target_r9b` (CAL_ID `0x13B7`) | `24c06ac3a230df0dc0bae04d8a3a9d646e0a591a7581f057142e5b1497a1595c` |
 | V4 | 2.9 | `0x11` | `cal_target_r9b` (CAL_ID `0x13B7`) | `36e29edb8c8a40b88a72fc0e3fbabe7dce34034f7f252dcaa83eb67aa4eb6ce8` |
 | V3 | 2.8 | `0x10` | `cal_target_r9b` (CAL_ID `0x13B7`) | `040128a6ae9e0d43a43f2aac51cb79b06d0e89455cae61b4526b1cbee01bf3eb` |
-| V6, **not driven yet** | `spec60` | `0x16` | `R-S1` (CAL_ID `0x1A15`) | `19393dc82d1a317326345b8faa19387c25295dc0de23da93e0667cd013ee8c08` |
+| V6, **not released** | `spec60` | `0x16` | `R-S1` (CAL_ID `0x1A15`) | `19393dc82d1a317326345b8faa19387c25295dc0de23da93e0667cd013ee8c08` |
 
-This repository builds V5.2 and V6. **V5.2 is the one to use.** Its spec folder keeps the name `spec30`; its revision is
-3.2. V6 is in `spec60` and has only run in the emulator, see "V6" below. V5.3 was dropped and never released.
+This repository builds V5.2 and V6. **V5.2 is the released one.** Its spec folder keeps the name `spec30`; its revision is
+3.2. V6 is in `spec60`. V5.3 was dropped and never released.
+
+**V6** is V5.2's control law with more torque below 65 mph and more checks. **V5.2** differs from what's described below
+in three ways:
+
+- It never uses more torque than Mazda's lane keep.
+- It doesn't have the checks marked V6.
+- After a steering check trips it can come back after about a second. V6 stays off until the car is restarted.
 
 V5.1 kept V5's limits and fixed a tracking fault seen after the driver helped through a curve and let go. It moved to
 a new calibration, `cal_target_r9c`. V5.2 is V5.1 plus two changes, on the same calibration and telemetry layout:
@@ -42,44 +55,139 @@ a new calibration, `cal_target_r9c`. V5.2 is V5.1 plus two changes, on the same 
    is capped at 1 deg and applied in full from 55 km/h. Below 40 km/h nothing is applied and V5.2 behaves exactly like
    V5.1. The monitors that compare the unit with the sensor keep using the raw angle. Page 4 of 0x6B3 reports it.
 
-zoompilot accepts V5.1 and V5.2, each on its own frame ID. V6 keeps V5.2's. Details are in `DECISIONS.md` and `spec30/ERRATA.md`
-("Revision 3.1", "Revision 3.2"). Older revisions are in the git history.
+zoompilot accepts V5.1 and V5.2, each on its own frame ID. V6 keeps V5.2's. Details are in `DECISIONS.md` and
+`spec30/ERRATA.md` ("Revision 3.1", "Revision 3.2"). Older revisions are in the git history.
 
-## V6
+## How it works
 
-V6 is V5.2's control law with more torque and more checks. **No car has had it.** Everything below is from the emulator
-and from simulated cars.
+With torque steering, openpilot closes the loop itself, over CAN at 100 Hz. Here it sends an angle, and the EPS closes the
+loop on the motor's own angle and speed sensors:
 
-- **More torque, only with assist setting 5** (one of the unit's ten factory setups). With any other setting the limit
-  is V5.2's.
-- **New checks:** motor mode, workshop tool, assist setting, wheel angle at the start, a wheel that runs away from its
-  target, and a second look at its own output. **After a fault or one of these checks, steering stays off until the car
-  is restarted.** V5.2 comes back after about a second.
-- **The torque may also change faster:** about 65% faster up to 25 mph, 50% at 28, 33% at 31, the same from 37.
-- The old tracking check is a little wider from 37 to 75 mph (2.5 deg instead of 2.0 at 50 mph).
+```
+openpilot   plans the path, sends a target angle
+   |  0x243, angle + mode, 100 Hz
+panda       checks every frame
+   |  0x243
+EPS         our controller, every 4 ms
+   |  torque request, into Mazda's own path
+Mazda's torque output -> motor
 
-| Speed | Most torque, V5.2 | V6 | More |
+0x219 status goes back to openpilot and panda every 12 ms
+```
+
+Every 4 ms the controller goes through these steps:
+
+1. **Clamp:** limits the target by speed, to panda's lateral acceleration limit.
+2. **Shape:** makes a smooth reference, limited in rate and acceleration.
+3. **Angle loop:** turns the angle error into a wheel speed target, plus the reference's own rate.
+4. **Speed loop:** turns the speed error into torque (PI), plus a feedforward for what it takes to hold the angle.
+5. **Driver:** scales the output down with your torque on the wheel.
+6. **Zero offset:** the motor angle has no absolute zero, so it's copied once from the angle sensor, with the wheel nearly
+   still. The copy can be a little off, so it re-learns while driving straight above 34 mph with hands off, 1 deg at most.
+   The monitors use the raw angle.
+7. **Monitors:** tracking, runaway (V6), output, sensor agreement and timing.
+
+**When something is wrong:**
+
+- No valid angle command: we don't steer, and Mazda's lane keep works as usual.
+- A message, the speed or the angle sensor drops out: steering stops, and can come back once the input is good again.
+- A steering check trips: our torque fades out, and in V6 the steering stays off until the car is restarted. Power
+  steering stays on.
+
+The full protocol is in `spec30/protocol_m1.md`. What V6 adds is in `spec60/ERRATA.md`.
+
+## Torque
+
+The most torque by speed, in percent of Mazda's highest lane keep limit (1,724 of the unit's own counts):
+
+| Speed | Mazda and V5.2 | V6 | V6 over Mazda |
 |---|---|---|---|
-| 12 mph | 1,724 | 1,850 | 7% |
-| 19 mph | 1,542 | 1,622 | 5% |
-| 25 mph | 1,379 | 1,417 | 3% |
-| 28 mph | 1,120 | 1,213 | 8% |
-| 31 mph | 862 | 1,193 | 38% |
-| 37 mph | 862 | 1,157 | 34% |
-| 43 mph | 862 | 1,115 | 29% |
-| 50 mph | 862 | 1,060 | 23% |
-| 56 mph | 862 | 981 | 14% |
-| 62 mph | 862 | 898 | 4% |
-| 65 mph and up | 862 | 862 | same |
+| up to 12 mph | 100% | 107% | +7% |
+| 19 mph | 90% | 94% | +5% |
+| 25 mph | 80% | 82% | +3% |
+| 28 mph | 65% | 70% | +8% |
+| 31 mph | 50% | 69% | +38% |
+| 37 mph | 50% | 67% | +34% |
+| 43 mph | 50% | 65% | +29% |
+| 50 mph | 50% | 61% | +23% |
+| 56 mph | 50% | 57% | +14% |
+| 62 mph | 50% | 52% | +4% |
+| 65 mph and up | 50% | 50% | same |
 
-The numbers are the unit's own torque counts. Of 1,130 turns from recorded drives, V5.2 has enough torque for 997 and V6
-for 1,089. That is calculated, not driven.
+- **What it's for:** tighter turns without your help. Of 1,130 turns from recorded drives, 28 to 65 mph, 997 fit under
+  Mazda's limit and 1,089 under V6's. That is calculated, not driven.
+- **A ceiling, not a constant push.** The loop only asks for what the angle needs. The angle limits don't go up with it, so
+  it can hold a turn better, but not ask for a sharper one.
+- **It doesn't rise faster than Mazda's lane keep,** at any speed. Zero to the most it may use takes about 1.5 s at low
+  speed, 0.9 s at 37 mph and 0.7 s on the highway. When steering ends it fades to zero in 0.4 to 0.9 s.
+- **Your hand wins.** It starts to give way at about 2.4 Nm, and by 3.6 Nm it asks for nothing. Keep turning and it hands
+  back before Mazda's own override would. The extra torque only returns once the wheel is back on target. In simulated
+  bends, overruling V6 took up to 0.5 Nm and 0.2 s more than at Mazda's limit.
+- **Only with assist setting 5**, which the US CX-5s we've logged have. The EPS holds 10 settings, picked by the car's own
+  config. With any other one V6 stays at Mazda's limit.
+- **What still limits it:** Mazda's monitor, against its own copy of the raised table; Mazda's absolute cap, unchanged, at
+  128% on this scale; Mazda's motor protection for heat, stall and low voltage; and our own checks.
 
-**The flash itself is a new risk.** V6 changes the monitor's copy of the torque table, in flash block 0x10000. No earlier
-version erased that block, and nobody has seen a unit do it. If it refuses, the unit may not take V6, or may not come
-back from it. If the erase fails halfway, there is no power steering until a later try works or the unit is replaced.
+## Safety checks
 
-What isn't proven is under "Where it stands". Details are in `DECISIONS.md` and `spec60/ERRATA.md`.
+The EPS limits are panda's plus a small margin, so the EPS never refuses a frame that panda lets through.
+
+| Check | EPS firmware | panda |
+|---|---|---|
+| Max angle | 470 deg | 470 deg |
+| Angle by speed | table from panda's 3.6 m/s² limit, +0.2 deg. V6, 25 to 65 mph: torque pushing further out fades to zero just past it | 3.6 m/s² lateral acceleration, CX-5 vehicle model |
+| Rate | 250 deg/s, and panda's jerk limit by speed | 250 deg/s, 3.6 m/s³ lateral jerk |
+| Command frame | checksum, counter, fixed bits. STANDBY before any DRIVE | angle frames only, no torque request, no repeated counter. STANDBY at the wheel angle |
+| Timeouts | drops out 100 ms after the last good 0x243 | no DRIVE unless the EPS status is at most 48 ms and 0x082 at most 50 ms old |
+| Speed | stops if its speed input isn't trusted or its scale is wrong | 0x202 at most 50 ms old, checked against the wheel speeds |
+| Angle sensor | has to agree with 0x082 within 6 deg, or drops out in 40 ms | 0x082 checksum on every frame |
+| Firmware | calibration checked at startup and while running. Damaged: no steering. V6's torque block damaged: Mazda's limit | DRIVE only with a firmware and calibration it knows |
+| Driver | output scales down with your torque. Hands back within 1.4 s, stock does at 1.5 s | openpilot's STANDBY allowed for 100 ms after it stops |
+| Tracking (`TRACK_FAULT`) | wheel not following the target. V6 allows a little more from 37 to 75 mph: 2.5 deg at 50 mph, V5.2 2.0 | |
+| Runaway (V6) | wheel turning away from the target (30 mph up), or far off it with torque pushing the wrong way (25 mph up) | |
+| Output | torque rising faster than Mazda allows (`SLEW`). V6: the demand is computed twice and the torque word is read back after writing. Two wrong ones within 0.1 s end the steering | |
+| EPS state | missed 4 ms calls, bad memory. V6: motor fallback mode, service tool connected, unknown assist setting | |
+
+## CAN frames
+
+| ID | Direction | Rate | Content |
+|---|---|---|---|
+| `0x243` | in | 100 Hz | stock LKAS frame with torque request 0, angle and mode in the spare bits |
+| `0x082` | in | stock | steering angle sensor, reference for the zero offset |
+| `0x219` | out | 83 Hz | fast status: angle, state, stop reason, counter, checksum |
+| `0x6B3` | out | 83 Hz | pages in rotation: version, control, motor, speed, offset, limit |
+| `0x738` | out | on request | UDS, F188 is the software ID |
+
+Status frames only go out in angle mode. Flashing uses stock CCP and UDS.
+
+## Changes to flash
+
+Our code sits in flash Mazda left empty, and two stock pointers lead to it. When it's done it hands back to Mazda's code.
+The app flash is 384 KB; V6 has 20.0 KB of code and 4.1 KB of calibration in it.
+
+| Address | Size | Change | V5.2 or V6 |
+|---|---|---|---|
+| `0x1D11A` | 36 B | torque limits by speed, the copy Mazda's monitor checks against | V6 |
+| `0x1FFE4` | 4 B | CRC-32 of the region that copy sits in | V6 |
+| `0x37ED7` | 1 B | software ID, so it can be told from stock | both |
+| `0x37F17` | 1 B | software ID, last letter | V6 |
+| `0x42C78` | 2 B | transmit ID table entry set to 0x219, for the fast status | both |
+| `0x479F0` | 1.5 KB | our code: torque limit, second computation | V6 |
+| `0x48C00` | 4 B | hook 2: after a stop Mazda waits 3 s to steer, 0.2 s in angle mode | both |
+| `0x490CC` | 4 B | hook 1: calls our controller every 4 ms | both |
+| `0x4BB00` | 13.2 KB | our code: the controller | both |
+| `0x4F00C` | 4.0 KB | calibration: gains, limits, speed tables. Range-checked before use | both |
+| `0x5665A` | 36 B | torque limits by speed, the table Mazda's output uses | V6 |
+| `0x574B0` | 1.8 KB | our code: runaway checks, and our torque ceiling by speed | V6 |
+| `0x5B1DC` | 3.5 KB | our code: EPS state, output check, status, allowed settings | V6 |
+| `0x5FF80` | 2 B | 16-bit checksum | both |
+
+Not modified: the boot loader, flashing, the first CRC-32 region (0x0C000-0x0FFFF), power steering, and Mazda's absolute
+torque cap, rate limit, driver override and motor protection. Mazda's lane keep doesn't get the raised torque limits.
+
+**Flashing V6 has a risk of its own.** The monitor's copy at 0x1D11A is in flash block 0x10000, which no earlier version
+erases. One unit has taken it so far. If another one refuses, it may not take V6, or may not come back from it. If the
+erase fails halfway, there is no power steering until a later try works or the unit is replaced.
 
 ## Which unit
 
@@ -95,25 +203,12 @@ a7cb3861d8477bf17005695272feeb0a875b9ddba7be82d2e68b6358f7d6528c
 There's no stock image, no piece of one, no disassembly and no security keys in this repo. You build the image from
 **your own backup** of a stock unit. zoompilot's on-device flasher does this for you.
 
-`tools/check_clean.py` proves it. It fails if any file holds 16 bytes or more that match the stock image.
+`tools/check_clean.py` proves it. It fails if any file holds 16 bytes or more that match the stock image. It looks inside
+gzip files and PDFs too.
 
 ```
 python3 tools/check_clean.py "$EPS_STOCK_IMAGE"
 ```
-
-## How it works
-
-- **The cave.** Our code lives in unused flash. Two stock pointers are redirected to it, and it hands back to the
-  stock code when it's done. Nothing stock is removed, and every stock monitor, clamp and limit still runs.
-- **Angle mode.** When openpilot sends an angle in the spare bits of the LKAS message, the unit steers to it with its
-  own controller at 250 Hz, inside stock's torque ceiling and slew rate. It reports what it's doing, and why it
-  stopped, on two new messages.
-- **Your hands win.** Torque against the wheel turns the output down and hands control back before stock's own
-  override would. A hand that helps the turn doesn't fault it.
-- **It checks itself.** If the wheel doesn't follow the output the way a working column should, it stops steering
-  (`TRACK_FAULT`). A separate monitor stops it if the output ever moves faster than stock's slew (`SLEW`).
-
-The full protocol is in `spec30/protocol_m1.md`.
 
 ## Build it
 
@@ -212,6 +307,7 @@ never run on V6's final code. A fixed list of 141 rows took its place, for this 
   and the driver's hand from 25 to 67 mph (gives way up to 0.16 s later, and after letting go it is worse in more cases).
 - **Not run on this image:** wind, pushes and S-bends from 25 to 68 mph and turn exits from 37 mph (only on the version
   before), wet road, a loaded car, a hand with stiffness, the ladder of planted code errors, and anything in a real car.
+- **Since then:** driven in one car, from 22 December 2026. That doesn't fill in any row above.
 
 `builder/v6_fixed_list.py` has every row and lets the car build take that list for `19393dc8` only. The logs behind it
 are private. Every other image needs the full list in `builder/v6_gate.py`.
@@ -232,14 +328,16 @@ V4 (`36e29edb`) passed every proof in `proof/criteria_29.md`, has a proof stamp,
 
 **Proven in the emulator:**
 - The compiled code matches the spec on every tick, over millions of ticks.
-- With stock messages, the unit behaves exactly like stock.
+- With stock messages, the unit behaves exactly like stock. V6 does up to Mazda's limit; at full request it eases off about
+  0.1 s sooner.
 - The checksums are accepted at boot.
-- On models of the steering column, it holds the angle and stays inside stock's torque ceiling and slew.
+- On models of the steering column, it holds the angle and stays inside stock's torque ceiling and slew. V6 has its own
+  ceiling below 65 mph.
 - Replays of the tester drives give no tracking fault and hand back in time.
 - Deliberately broken builds are caught.
 
 **Not proven:**
-- Behaviour across many cars and roads: only a few testers have driven it.
+- Behaviour across many cars and roads: only a few testers have driven V3 to V5.2, and one car V6.
 - Real-MCU timing.
 - The column models above 3 Hz, near full lock and at highway stiffness.
 
