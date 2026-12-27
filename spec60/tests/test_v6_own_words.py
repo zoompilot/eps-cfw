@@ -23,7 +23,8 @@ def test_the_owners_values_are_r_s1s_alone():
   assert C.car_refusals(C.v6_cal("R-S1")[0]) == []
   for name in set(C.V6_CALS) - {"R-S1"}:
     assert named(C.v6_own_refusals(C.v6_cal(name)[0])), name
-  assert not C.v6_for_car("R-S1") and C.v6_for_car("R-S1", C.V6_HOLD_LIFTED_FOR)      # and the hold is lifted for one image's bytes
+  assert not C.v6_for_car("R-S1")
+  assert [C.v6_for_car("R-S1", sha) for sha in C.V6_HOLD_LIFTED_FOR] == [True, False]      # the hold is lifted for both, v6_over_ok allows the first alone
 
 
 def test_each_word_planted():

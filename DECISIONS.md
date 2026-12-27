@@ -214,6 +214,17 @@ Owner session sign-off, 2026-12-17, given in the conversation. Approved:
   with the same pair and other bytes.
 - **Accepted with it:** the rows not met and not run (`builder/v6_fixed_list.py`).
 
+## V6 on every assist set, 2026-12-27
+
+- **The raise is for all ten sets** (owner: "every platform will have same authority as my personal CX-5 test car"). It
+  replaces "for assist set 5 alone" above, and the logged drive that set 8 was to have first. Same ceilings, same
+  speeds: only `QUAL_SETS` and `raise_mask` change (0x0020 to 0x07FE), and the image number (125 to 126).
+- **Image `59f571e2`, CAL_ID 0x3FB6, is a TEST build.** `V6_HOLD` is lifted for it (owner, 2026-12-27). Two other rules
+  still refuse a car build, both written for `19393dc8` alone: `V6_OVER_REL_T0` (torque over 1728 u) and the fixed
+  proof list (`builder/v6_fixed_list.py`). Neither has been reviewed for this image.
+- **Not shown for the other sets:** the plant, the feed-forward and the driver's override effort were fitted and driven on
+  set 5. Set 8 (CX-9) has one computed override effort, 4.1 Nm at worst. Sets 1, 2, 3, 7 and 9 have no angle drive at all.
+
 ## Known limits (open)
 
 - The plant models are fitted from logs: inertia unpinned, nothing above 3 Hz observed, highway and near-lock stiffness

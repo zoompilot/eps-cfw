@@ -93,7 +93,7 @@ if V6:
           and [C.STATE_FIELDS.get(k) for k in ("c6_ok", "c6_ix", "c6_acc", "env_z", "env_k", "rel_x", "v6f")] == [
             (0x0D0, "u8"), (0x0D1, "u8"), (0x0D2, "u16"), (0x0D4, "s32"), (0x0D8, "u16"), (0x0DA, "u8"), (0x0DB, "u8")]
           and (C.R3_GUARD_LO, C.R3_END, C.CAL6_ADDR, C.CAL6_LENGTH, C.R3_GUARD_HI) == (0x5749E, 0x57BA0, 0x57BA0, 72, 0x57C00) and C.R3_ORG == 0x574B0
-          and C.CAL6_MAGIC == 0x43363043 and C.QUAL_SETS == 0x20 and C.AXIS6 == (40, 80, 90, 120, 160, 240) and C.SPD_AXIS_CODE == (0, 40, 80, 120, 160, 240)
+          and C.CAL6_MAGIC == 0x43363043 and C.QUAL_SETS == 0x7FE and C.AXIS6 == (40, 80, 90, 120, 160, 240) and C.SPD_AXIS_CODE == (0, 40, 80, 120, 160, 240)
           and C.STATE_FIELDS.get("rl_hi") == (0x0E0, "s16") and C.STATE_FIELDS.get("away") == (0x0E2, "s16")
           and C.STATE_FIELDS.get("far") == (0x0E4, "s16") and C.STATE_FIELDS.get("far_s") == (0x0E6, "s16") and C.STATE_FIELDS.get("warn") == (0x0E8, "s16") and C.STATE_FIELDS.get("ang_f") == (0x0EC, "s32") and C.STATE_FIELDS.get("rb_n") == (0x0EA, "u8") and C.STATE_FIELDS.get("rq_n") == (0x0EB, "u8") and C.STATE_FIELDS.get("lim6") == (0x0CA, "s16") and C.STATE_FIELDS.get("lo6") == (0x0C9, "u8")
           and len(C.R2_LITERALS) == 23 + (7 in C.V6_STEPS) + 2 * (8 in C.V6_STEPS)

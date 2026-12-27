@@ -10,7 +10,7 @@ on its own row. V5.3's slew_pokes steps 5504 over the limit 5296; on assist set 
 words together as V5.3 does, so that the step the law hands over is
   allow   the largest multiple of G at or under the row: written;
   refuse  the smallest over it (within 1024): reason 14, slot 0 on the same call,
-each in both directions of the slot, at raw 40, 80, 100, 140 and 240 on set 5, and at MON_LIM on an unqualified set (4).
+each in both directions of the slot, at raw 40, 80, 100, 140 and 240 on set 5, and at raw 80 on set 4.
 Recorded on the default cal6 block (stock-equal, no raise) and V5.3's main calibration: the row is a code constant, so the
 golden does not depend on the rows an image ships.
 
@@ -27,7 +27,7 @@ G = 344                                       # default_inputs()
 AXIS = (0, 40, 80, 100, 120, 160)             # raw = 2 x km/h: this file's own knots of the same function within 1 unit (the cave's are 40 80 90 120 160 240)
 MON6 = (12818, 12818, 9031, 7283, 5535, 5296)
 MON_LIM = 5296
-CASES = {"v40": (40, 5), "v80": (80, 5), "v100": (100, 5), "v140": (140, 5), "v240": (240, 5), "unqual80": (80, 4)}
+CASES = {"v40": (40, 5), "v80": (80, 5), "v100": (100, 5), "v140": (140, 5), "v240": (240, 5), "set4_80": (80, 4)}
 KINDS = (("allow", 1), ("allow", -1), ("refuse", 1), ("refuse", -1))
 HOLD, STANDBY = 30, 20                        # ticks from a refusal to STANDBY, and the length of STANDBY
 

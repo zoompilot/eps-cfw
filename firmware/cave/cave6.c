@@ -50,7 +50,9 @@ _Static_assert(((int64_t)REL_T0 << 10) < (1LL << 31), "V6-C2: the threshold x 10
 /* cal6: word n (0..15) of the block, read from flash at every use, as one 32-bit word (big-endian on the SH-2A; a
    halfword split is done on the word's value, so no access depends on the byte order) */
 #define C6W(n)  (*(const volatile uint32_t *)(CAL6_ADDR + 4u * (uint32_t)(n)))
-#define RAISED_CODE(sid) ((QUAL_SETS >> (sid)) & 1u)
+/* every set 1..10 is qualified, so the list's bit is "a set is known": set_id is 0..SET_MAX on every live call (state_ok_v53 before stage_gate) */
+_Static_assert(QUAL_SETS == 0x7FE && SET_MAX == 10, "RAISED_CODE: (QUAL_SETS >> sid) & 1 for sid 0..10");
+#define RAISED_CODE(sid) ((uint32_t)((sid) != 0))
 
 /* Code constants. AXIS6, RECIP6 and MON6 are only ever indexed by constants, so they fold into immediates and
  * occupy no bytes; STK6 is a table (indexed by the knot). ENV_K4 is a compact encoding of the spec's

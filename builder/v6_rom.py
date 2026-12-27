@@ -78,7 +78,7 @@ STOCK_VALS = (1724, 1724, 1552, 1379, 862, 862, 862, 862, 862)
 # The builder's pin of the raised table. How much of the raise stays is the owner's to say: another answer changes these lines,
 # RULED and CLAMP_ROW_RULED.
 # Which set belongs to which image is one line for each image number (0.3; the number is the spec's, v6_rows.json "image_no").
-ROW_SET_OF_IMAGE = {125: "G4_1850"}
+ROW_SET_OF_IMAGE = {125: "G4_1850", 126: "G4_1850"}
 ROW_SET_PINNED = "G4_1850"                                      # the set whose values are pinned below
 ROM_R_AXIS = (40, 80, 90, 100, 120, 160, 200, 220, 240)
 ROM_R = (1887, 1445, 1238, 1216, 1180, 1087, 917, 862, 862)
@@ -96,16 +96,16 @@ V_END, LIM_MAX = 210, max(ROM_R)                              # cal6 word 16: th
 TC_OFF, TC_WA, TC_WV = 0x7FFF, (32, 127), (70, 600)           # D19: the runaway count's word (off, or 32..127) and its lowest speed
 CAL53_MAGIC = 0x43353343
 # What the finished image must hold, by name (7.20p), from the files that ruled it: the limit row, the rate row, the pace
-# and the enable word (items J S G K T M, U F V A off), the runaway count and its lowest speed, the mask of assist set 5, the release step. rl6[0] carries the image number on top of the 20 km/h word.
+# and the enable word (items J S G K T M, U F V A off), the runaway count and its lowest speed, the mask of the raised assist sets (all ten, owner 2026-12-27; image 125 had set 5 only), the release step. rl6[0] carries the image number on top of the 20 km/h word.
 _NEUTRAL6 = {"ceil6": [1724, 1379, 1120, 346, 345, 345], "rl6": [5296] * 6, "tc_wa": TC_OFF, "tc_wv": 80, "stage": 0, "v53_en": 0x07FE}
 RULED = {
   "K-S0": dict(_NEUTRAL6, raise_mask=0, rom_variant=0),
-  "R-S0": dict(_NEUTRAL6, raise_mask=0x0020, rom_variant=1),
+  "R-S0": dict(_NEUTRAL6, raise_mask=0x07FE, rom_variant=1),
   "R-S1": {"ceil6": [1850, 1417, 1213, 1156, 1065, 733], "rl6": [8739, 8739, 7946, 5296, 5296, 5296], "v_end": V_END, "lim_max": LIM_MAX, "tc_wa": 48, "tc_wv": 97,
-           "stage": 1, "v53_en": 0x00BE, "raise_mask": 0x0020, "rom_variant": 1},
+           "stage": 1, "v53_en": 0x00BE, "raise_mask": 0x07FE, "rom_variant": 1},
 }
 # for each image number the enable bits (cal53 v53_en) whose items are in its code; any other bit is refused (7.20p)
-EN_BITS_OF_IMAGE = {125: 0x07FE}
+EN_BITS_OF_IMAGE = {125: 0x07FE, 126: 0x07FE}
 RULED_ALL = {"ceil_floor": STOCK_FLOOR, "set_mask": 0x07FE, "release step": 8}
 
 
@@ -286,7 +286,8 @@ def car_hold_refusal(name, img, cal6_addr, C):
     if by_name or by_bytes:
       return f"{name} is raised and the spec has no v6_for_car: no raised image is for a car"
   elif ask(name, hashlib.sha256(img).hexdigest()) is not True:
-    return f"consts.v6_for_car({name}) is not True: {getattr(C, 'V6_HOLD', '') or 'no reason given'}"
+    lifted = hashlib.sha256(img).hexdigest() in getattr(C, "V6_HOLD_LIFTED_FOR", ())
+    return f"consts.v6_for_car({name}) is not True: {'the hold is lifted, v6_over_ok refuses it' if lifted else getattr(C, 'V6_HOLD', '') or 'no reason given'}"
   if by_bytes and not by_name:
     return f"the image's cal6 is raised (ceil6 {c6['ceil6']}) under the name of a stock-ceiling calibration, {name}"
   return None

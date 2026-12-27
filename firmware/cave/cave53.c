@@ -547,7 +547,9 @@ bad:
 #if !V6_COND_STEP7
 #error "the envelope setup is in stage_clamp_v6 (D05 step 7)"
 #endif
-#define RAISED_CODE(sid) ((QUAL_SETS >> (sid)) & 1u)
+/* every set 1..10 is qualified, so the list's bit is "a set is known": set_id is 0..SET_MAX on every live call (state_ok_v53 before stage_gate) */
+_Static_assert(QUAL_SETS == 0x7FE && SET_MAX == 10, "RAISED_CODE: (QUAL_SETS >> sid) & 1 for sid 0..10");
+#define RAISED_CODE(sid) ((uint32_t)((sid) != 0))
 #define C6TAB(n) ((const volatile int32_t *)(CAL6_ADDR + 4u * (uint32_t)(n)))
 #define R4 __attribute__((section(".text4")))
 static const int32_t STK6[N_SPD] = STK6_INIT;

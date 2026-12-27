@@ -8,11 +8,12 @@ See the LICENSE.md file in the root directory for more details.
 V6: the compiled cave against the Python reference, call for call, in a seeded closed loop with the image's own calibration blocks.
 Compared after each call: the whole state block, the output, both torque cells, the fault word, the fade gain and the frames (ticks.Pair).
 
-usage: V6=1 EPS_SPEC_DIR=<spec60> SH2A_EMU=... EPS_STOCK_IMAGE=... python3 v6_pair.py OUTDIR FIRST RUNS TICKS [--clean] [--focus F] [--plant P]
+usage: V6=1 EPS_SPEC_DIR=<spec60> SH2A_EMU=... EPS_STOCK_IMAGE=... python3 v6_pair.py OUTDIR FIRST RUNS TICKS [--clean] [--focus F] [--plant P] [--set N]
   OUTDIR   a V6 build of build.sh; FIRST, RUNS: the seeds; TICKS: length of a run (250 a second)
   --clean  healthy inputs only: then no check of V6 may note a wrong tick either
   --focus  one kind of damage held for the whole run: raise_end (105 to 118 km/h, a low factory limit word), rel0 (release step 0 after
            an end), request (a torque cell stays wrong), first_miss (two wrong outputs close together); default slow
+  --set    the car's assist set, 1 to 10 (default 5)
   --plant  the reference is changed on purpose (turn, window, limit): the comparison has to find it (exit 1)
 
 Speeds 0 to 160 km/h, targets past the clamp, a wheel that lags, is held or runs off, a hand, missed calls. Without --clean also
@@ -30,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 _argv, sys.argv = sys.argv, sys.argv[:1]
 import ticks as TK  # noqa: E402
 import scenarios as S  # noqa: E402
+from scenarios33 import set_cells  # noqa: E402
 from ticks import A, C, E  # noqa: E402
 sys.argv = _argv
 
@@ -125,7 +127,7 @@ def run(k, x, cave, syms, main_blk, Ref, tot, why):
     wh = max(-12000, min(12000, wh))
     w = s16((ref.st("ref_m16") if ref.st("ref_latched") else 0) + wh)
     inp.update(speed_raw=int(v), motor_w=s16((wh - old) * 20 + r.randint(-3, 3)), m_rel=w, m_abs=s16(wh), sas16=s16(-wh),
-               drv_raw=s16(hand + r.randint(-4, 4)), G=gain, called=True)
+               drv_raw=s16(hand + r.randint(-4, 4)), G=gain, called=True, **set_cells(x.set))
     fr = ramp.to(C.MODE_DRIVE, tgt) if mode == "D" else ramp.to(C.MODE_STANDBY, 0) if mode == "S" else None
     inp["frame"] = fr(feed.next_ctr()) if fr is not None and feed.due(t) else None
     if gap:
@@ -190,6 +192,7 @@ def main():
   ap.add_argument("--clean", action="store_true")
   ap.add_argument("--focus", choices=FOCI, default="slow")
   ap.add_argument("--plant", choices=PLANTS)
+  ap.add_argument("--set", type=int, choices=range(1, 11), default=5)
   x = ap.parse_args()
   if not getattr(C, "REV6", False):
     sys.exit("v6_pair: needs the V6 spec (V6=1, EPS_SPEC_DIR=spec60)")

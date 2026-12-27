@@ -153,8 +153,8 @@ def test_calibrations():
   r = rows["sets"][os.environ.get("V6_ROW_SET", rows["default"])]
   assert list(C.ROM_R_VALS) == r["rom"]
   s0 = {"stage": 0, "ceil_floor": 862, "ceil6": [1724, 1379, 1120, 346, 345, 345], "rl6": [5296] * 6, "v_end": r["raise_ends_raw"], "tc_wa": 0x7FFF, "tc_wv": 80}      # word 16: D20's pace_k is out (19), k18 keeps the end of the raise and the largest table word there (553)
-  want = {"K-S0": dict(s0, raise_mask=0, rom_variant=0, lim_max=1724), "R-S0": dict(s0, raise_mask=0x20, rom_variant=1, lim_max=max(r["rom"])),
-          "R-S1": {"raise_mask": 0x20, "stage": 1, "rom_variant": 1, "ceil_floor": 862, "ceil6": r["ceil6"],
+  want = {"K-S0": dict(s0, raise_mask=0, rom_variant=0, lim_max=1724), "R-S0": dict(s0, raise_mask=0x7FE, rom_variant=1, lim_max=max(r["rom"])),
+          "R-S1": {"raise_mask": 0x7FE, "stage": 1, "rom_variant": 1, "ceil_floor": 862, "ceil6": r["ceil6"],
                    "rl6": [c * 5296 // 909 + (C.V6_IMAGE_NO if k == 0 else 0) for k, c in enumerate(rows["rate"]["counts"])],      # the image number stands in the 20 km/h word
                     "v_end": r["raise_ends_raw"], "lim_max": max(r["rom"]), "tc_wa": 48, "tc_wv": 97}}      # tc_wv 97: the runaway count acts from 48.5 km/h
   assert set(C.V6_CALS) == set(want) == set(NAMES)
@@ -296,14 +296,14 @@ def test_cal_id_moves_with_every_cal6_field():
     assert struct.unpack_from(">i", b, off) != struct.unpack_from(">i", base, off), k
   b = C.serialise_cal(dict(cal, _cal6=dict(c6, raise_mask=0, tc_wa=0x7FFF)))      # not raised: only with the neutral words
   assert struct.unpack_from(">i", b, off) != struct.unpack_from(">i", C.serialise_cal(dict(cal, _cal6=dict(c6, tc_wa=0x7FFF))), off)
-  for k, v in (("raise_mask", 0x120), ("ceil_floor", 863), ("ceil_floor", 861)):      # set 8 is not raised by anyone; the code does not read the floor
+  for k, v in (("raise_mask", 0x7FF), ("raise_mask", 0xFFE), ("ceil_floor", 863), ("ceil_floor", 861)):      # sets 0 and 11 do not exist; the code does not read the floor
     with pytest.raises(ValueError):
       C.serialise_cal(dict(cal, _cal6=dict(c6, **{k: v})))
 
 
 def test_cal6_rules_refuse_each_violation():
   ok = C.v6_cal(HI)[1]
-  bad = [dict(raise_mask=0x121), dict(raise_mask=0x10), dict(stage=3), dict(rom_variant=2), dict(ceil_floor=0),
+  bad = [dict(raise_mask=0x7FF), dict(raise_mask=0x800), dict(stage=3), dict(rom_variant=2), dict(ceil_floor=0),
          dict(ceil_floor=2209), dict(ceil6=[2209, 1720, 1247, 1078, 862, 862]), dict(ceil6=[2208, 1720, 1247, 1078, 862, 0]),
          dict(rl6=[12819, 7865, 5534, 5534, 5296, 5296]), dict(rl6=[10487, 7865, 5534, 5534, 5296, 5295]),
          dict(rl6=[10487, 7865, 5534, 5535, 5296, 5296]), dict(rl6=[7000, 7865, 5534, 5534, 5296, 5296]), dict(rl6=[10487, 9032, 5534, 5534, 5296, 5296]),
@@ -665,12 +665,14 @@ def test_c1_sweep(name):
   cal, c6 = C.v6_cal(name)
   ginv = (1 << 24) // 344
   ref.set("ginv", ginv)
-  for set_id in (5, 8, 4):
+  for set_id in (5, *(s for s in range(C.SET_MAX + 1) if s != 5)):
+    if set_id not in (0, 1, 5, 8, 10):
+      continue                                            # the ends, the test car, the CX-9 and no set; every set in test_every_set_is_set_5
     for c6_ok in (0, 1):
       for L in (0, 1, 861, 862, 1724, c6["lim_max"], c6["lim_max"] + 1, 2208, 2209, -1):
         ref.mem.wr(C.STOCK_LIM, "s16", L)
         poke_state(ref, set_id=set_id, c6_ok=c6_ok, gh=C.Q16, law_latched=0, rl_hi=0, v6f=C.V6F_ON)      # no override: D20's hand cure has its own test; V6's switch on
-        raised = 1 if (set_id in (5, 8) and c6_ok and c6["raise_mask"] >> set_id & 1) else 0
+        raised = 1 if (set_id and c6_ok and c6["raise_mask"] >> set_id & 1) else 0
         for v in V:
           ref.set("rl_slot", 7)
           got = ref.d_limit_v6(v)
@@ -684,8 +686,8 @@ def test_c1_sweep(name):
           if not C.v6_step(7):
             lim = min(cal["clamp_row"][v] * 16, cal["cap_a"])
             w = max(lim >> 4, 240)
-            assert ref.st("env_k") == (C.env_k_of(w) if set_id in (5, 8) else 0)
-            if set_id in (5, 8):
+            assert ref.st("env_k") == (C.env_k_of(w) if set_id else 0)
+            if set_id:
               assert ref.st("env_z") == lim + w
 
 
@@ -712,9 +714,10 @@ def test_c1_envelope_widths():
     assert (ref.st("env_k"), ref.st("env_z")) == (k, w * 17)
   ref.envelope(100)                          # lim below 3840: w = 240
   assert (ref.st("env_k"), ref.st("env_z")) == (273, 340)
-  ref.set("set_id", 4)
-  ref.envelope(5000)
-  assert ref.st("env_k") == 0
+  for sid in range(C.SET_MAX + 1):           # every set there is, not the invalid one
+    ref.set("set_id", sid)
+    ref.envelope(5000)
+    assert (ref.st("env_k") != 0) == (sid != 0), sid
 
 
 # ---- V6-C2 -------------------------------------------------------------------------------------------------------------
@@ -763,8 +766,8 @@ def test_c3_steps_at_the_row():
     assert ref.slew_ok_v6(row // 64, 64) and not ref.slew_ok_v6(row // 64 + 1, 64)
 
 
-def test_c3_unqualified_set_and_g_range():
-  for sid in (0, 4, 11):
+def test_c3_sets_and_g_range():
+  for sid in range(C.SET_MAX + 1):
     ref = mon_ref(set_id=sid)
     assert ref.slew_ok_v6(C.MON_LIM // 64, 64) and not ref.slew_ok_v6(C.MON_LIM // 64 + 1, 64)
   for g, ok in ((63, False), (64, True), (4096, True), (4097, False)):
@@ -798,8 +801,9 @@ def test_c3_twin():
   ref = mon_ref(speed=40, theta16=-30000, p=0)                            # G out of range: refused, TWIN not flagged
   ref.set("v6f", 0)
   assert not ref.slew_ok_v6(1, 5000) and ref.st("v6f") == 0
-  ref = mon_ref(set_id=4, speed=40, theta16=-30000, p=0)                  # unqualified: no twin
-  assert ref.slew_ok_v6(1, 344) and ref.st("v6f") & C.V6F_TWIN == 0
+  for sid in range(C.SET_MAX + 1):                                        # the twin on every set, not on the invalid one
+    ref = mon_ref(set_id=sid, speed=40, theta16=-30000, p=0)
+    assert ref.slew_ok_v6(1, 344) == (sid == 0) and bool(ref.st("v6f") & C.V6F_TWIN) == (sid != 0), sid
 
 
 def test_c3_independent_of_axis_cal6_and_law_words():
@@ -985,7 +989,7 @@ def test_c5_in_the_tick_no_stand_down():
   assert rig.st("c6_ok") == 0 and not rig.ref.raised()
 
 
-# ---- unqualified / invalid set, invalid cal6: stock-equal -------------------------------------------------------------
+# ---- invalid set, invalid cal6: stock-equal -------------------------------------------------------------
 def run_ladder(rig, cells=None):
   out = []
   try:
@@ -1002,18 +1006,28 @@ def run_ladder(rig, cells=None):
   return out
 
 
-@pytest.mark.parametrize("cells", [T.set_cells(4), T.COND["G"], {"set_raw": 0}])
-def test_unqualified_or_invalid_set_is_stock_equal(cells):
-  """T-HI (raised ROM) on an unqualified (4) or invalid set (11, 0): the same slots tick for tick as R-S0 on that set,
+@pytest.mark.parametrize("cells", [T.COND["G"], {"set_raw": 0}])
+def test_an_invalid_set_is_stock_equal(cells):
+  """T-HI (raised ROM) on an invalid set (11, 0): the same slots tick for tick as R-S0 on that set,
   whose ceiling and slew are the stock line (the raised rows unused, envelope off, monitor at MON_LIM)."""
   assert run_ladder(Rig6(HI), cells) == run_ladder(Rig6("R-S0", cal53=blobs(HI)[1]), cells)      # the same enable word: form A switches off V5.3's U, F, V and A
 
 
-def test_set8_on_t_hi_is_not_raised():
-  """Set 5 only: set 8 is neither raised nor qualified, so nothing of V6 acts on it."""
-  rig = Rig6(HI)
-  rig.engage(speed=60, tgt=100, cells=T.set_cells(8))
-  assert rig.st("set_id") == 8 and not rig.ref.raised_code() and not rig.ref.raised() and rig.st("v6f") & 1 == 0
+@pytest.mark.parametrize("name", [HI, "R-S1"])
+def test_every_set_is_set_5(name):
+  """Every platform has the authority of set 5 (owner, 2026-12-27): on the same inputs each of the ten sets gives set 5's slots tick for tick, raised.
+  The set-0 run differs, so the ladder does reach the raise."""
+  def run(s):
+    rig = Rig6(name)
+    out = run_ladder(rig, T.set_cells(s))
+    return out, rig.st("set_id"), rig.ref.raised_code()
+  want = run(5)
+  assert max(abs(slot) for _, slot in want[0]) > 0 and want[1:] == (5, 1)
+  for sid in range(1, C.SET_MAX + 1):
+    assert run(sid) == (want[0], sid, 1), sid
+  ref = ref6(name)
+  poke_state(ref, set_id=0, c6_ok=1)
+  assert not ref.raised_code() and not ref.raised()
 
 
 @pytest.mark.parametrize("wreck", ["erased", "rule", "sum"])
@@ -1703,7 +1717,7 @@ def test_d09_c9_track_check_sees_the_lock_taper():
 
 
 # ---- D15 section 4: the monitor-row golden -----------------------------------------------------------------------------
-@pytest.mark.parametrize("case", ["v40", "v80", "v100", "v140", "v240", "unqual80"])
+@pytest.mark.parametrize("case", ["v40", "v80", "v100", "v140", "v240", "set4_80"])
 def test_d15_slew_pokes_mon6(case, monkeypatch):
   """golden/rev6/ticks_slew_pokes_mon6_*: what gen_golden6.py writes now; an allowed and a refused step in each direction,
   the refused one within 1024 over the row; a monitor 1024 (ceiling 6) or up to 16384 (ceiling 16) too high is caught at the

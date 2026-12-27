@@ -7,7 +7,7 @@ See the LICENSE.md file in the root directory for more details.
 
 # eps-cfw
 
-Angle steering on the stock Mazda CX-5 EPS (2022-2025), for [zoompilot](https://github.com/zoompilot/zoompilot).
+Angle steering on the stock Mazda KSD5 EPS (CX-5 2022-2025, and any Mazda with the same unit), for [zoompilot](https://github.com/zoompilot/zoompilot).
 
 It's Mazda's firmware plus a patch. openpilot sends a target angle, and our controller inside the EPS tracks it at 250 Hz.
 Mazda's own code still drives the motor. Without angle commands, Mazda's lane keep works as usual.
@@ -19,8 +19,8 @@ Mazda's own code still drives the motor. Without angle commands, Mazda's lane ke
 
 ## What you get
 
-- **More torque than Mazda's lane keep** below 65 mph, the same above. Only on assist setting 5, which the US CX-5s
-  we've logged have. The others steer too, at Mazda's limit.
+- **More torque than Mazda's lane keep** below 65 mph, the same above, on all ten assist settings. Only setting 5, a US
+  CX-5, has been driven with it, and with the image before this one.
 - **Your hand wins.** It gives way from about 2.4 Nm and asks for nothing by 3.6 Nm.
 - **panda's limits, checked again in the EPS:** 470 deg, 250 deg/s, 3.6 m/s² lateral, plus a small margin.
 - **If a steering check trips,** our steering is off until you restart the car. Power steering stays on.
@@ -53,11 +53,14 @@ firmware/build.sh cave firmware/out/cave60
 python3 builder/build_m1.py --v6 --test --cave-dir firmware/out/cave60 --cal R-S1 --letter D --out builder/out/v6
 ```
 
-You should get exactly this image (V6, BUILD `0x16`, CAL_ID `0x1A15`):
+You should get exactly this image (V6, BUILD `0x16`, CAL_ID `0x3FB6`):
 
 ```
-19393dc82d1a317326345b8faa19387c25295dc0de23da93e0667cd013ee8c08
+59f571e2d2d318f991e5ac56a5ca1f1a32407a431219e69ab7037013b41945d7
 ```
+
+It is a test build and has not been in a car. The image of 2026-12-24 (`19393dc8`, CAL_ID `0x1A15`), raised on assist
+setting 5 alone, is the one that has.
 
 ## Test
 

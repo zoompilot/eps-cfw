@@ -28,7 +28,8 @@ V5.3 (BUILD 0x15, revision 3.3) was dropped and never released. Parts of its cod
 | 0x37F17 | the part number's last letter, `D` |
 
 The table's copy at 0x1D11A is in flash block 0x10000, which no earlier version changed. The other changed blocks are
-0x30000, 0x40000 and 0x50000. `CAL_ID` is a checksum over all three calibration blocks: 0x1A15.
+0x30000, 0x40000 and 0x50000. `CAL_ID` is a checksum over all three calibration blocks: 0x3FB6 (0x1A15 for
+the image of 2026-12-24, raised with assist set 5 alone).
 
 ## 2. Checks taken over from V5.3 (`cal53`, enable word 190)
 
@@ -42,8 +43,8 @@ The table's copy at 0x1D11A is in flash block 0x10000, which no earlier version 
 
 ## 3. The raise
 
-- **Only with assist set 5.** The code has its own list (`QUAL_SETS`), and `cal6` has a mask. With any other set, and
-  from 105 km/h up, V5.2's torque limit applies. An invalid `cal6` block does the same; it doesn't end the steering.
+- **With every assist set, 1 to 10** (until 2026-12-27: set 5 alone). The code has its own list (`QUAL_SETS`), and `cal6`
+  has a mask. With an invalid set, and from 105 km/h up, V5.2's torque limit applies. An invalid `cal6` block does the same; it doesn't end the steering.
 - **Ceiling** by speed (`v6_rows.json`, set `G4_1850`), never under 862 counts, and never over stock's own limit word.
 - **Slew:** V5.2's at every speed, 5296 (stock's 909 counts/s), and so is the slew monitor. `cal6` still holds a faster row,
   `rl6`, and `consts.py` a monitor row, `MON6`. The firmware acts on neither: a faster rise was tried and dropped.
