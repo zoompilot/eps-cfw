@@ -5,9 +5,9 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-Mechanical check that this repository holds no bytes of the stock EPS image.
+Checks that this repository holds no bytes of the stock EPS image.
 
-  python3 tools/check_clean.py STOCK_IMAGE [--all] [--min N] [FILE...]
+  python3 tools/check_clean.py STOCK_IMAGE [--all] [--min N] [--selftest] [FILE...]
 
 STOCK_IMAGE is your own backup of the stock application image (0x60000 bytes, boot block 0x0000-0x7FFF included,
 sha256 a7cb3861...6528c). The image is only read. Files checked: every tracked file (git ls-files), or every file
@@ -30,6 +30,7 @@ A PDF is checked the same way: each stream is unpacked and has to pass rule 1, a
 streams, which also has to pass rule 2 (less the header's comment of four high bytes). A stream in another packing than
 Flate, or one that does not unpack, fails. In an embedded TrueType font a run with one byte that isn't zero is padding
 and passes: every font has such runs, and so does the stock image.
+--selftest plants stock bytes in each of these forms in temporary files; every one has to be caught.
 Exit 0 only if no file fails. Every hit is printed with the file, the encoding, the offset in the decoded stream and
 the stock address it equals.
 """

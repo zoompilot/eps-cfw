@@ -5,8 +5,8 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-Patch format for the KSD5 angle image, and its builder and applier. A patch holds only the bytes this project
-writes, never stock bytes, so it can be shared; it is applied to your own stock backup.
+Makes and applies patches. A patch holds only the bytes this project writes, never stock bytes, so it can be shared; it is applied to your
+own stock backup.
 
   mk_patch.py make  STOCK IMAGE OUT.json [--label TEXT]   diff a built image against the stock image
   mk_patch.py apply STOCK PATCH.json OUT.bin                rebuild the image from the stock image and the patch
