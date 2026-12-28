@@ -270,7 +270,7 @@ class Cal:
     """Revision 2.5.2 (N1): consts.cross_field_fail on this block, after ranges_ok (so every word is inside its single
     range and the products below stay inside 64 bits). Init only (magic init); flash does not change under the
     image."""
-    return not C.CROSS_ON or C.cross_field_fail(self.get, self.CROSS_RULES) is None   # rules None -> C.CROSS_RULES
+    return C.cross_field_fail(self.get, self.CROSS_RULES) is None   # rules None -> C.CROSS_RULES
 
   def get(self, name, i=0):
     return self.u16(name, i) if C.CAL_OFFSETS[name][1] == "u16" else self.s32(name, i)
@@ -424,10 +424,10 @@ class AngleRef:
     self.cal = Cal(cal_blob if cal_blob is not None else C.serialise_cal())
     # V6: the region-3 cal6 block (flash at CAL6_ADDR); None = consts.serialise_cal6() (stock-equal, raise_mask 0)
     # under V6, erased flash otherwise (never read then)
-    self.cal6 = bytearray(cal6 if cal6 is not None else (C.serialise_cal6() if C.REV6 else b"\xff" * C.CAL6_LENGTH))
+    self.cal6 = bytearray(cal6 if cal6 is not None else (C.serialise_cal6()))
     self.rom_variant = rom_variant      # V6 harness: the ROM's limit table lkas_output reads (0 stock K, 1 raised R)
     # revision 3.3: the region-2 cal53 block (flash at CAL53_ADDR); None = that of consts.cal_values() (v53_en 0)
-    self.cal53 = bytearray(cal53 if cal53 is not None else (C.serialise_cal53() if C.v53_on() else bytes(C.CAL53_LENGTH)))
+    self.cal53 = bytearray(cal53 if cal53 is not None else (C.serialise_cal53()))
     self.mem = mem or Mem()
     self._snap = None
     self._main_tick = 0                 # harness: main-loop ticks so far (called or not), for the stock tick words
@@ -449,8 +449,7 @@ class AngleRef:
     c50 = 0 if self._main_tick == 0 else (C.TICK_C50_PERIOD - 1) - (self._main_tick - 1) % C.TICK_C50_PERIOD
     self._main_tick += 1
     m.wr(C.TICK_T0, "u16", inp.get("tick_t0", self._t0))
-    if C.v53_on():            # rc4 pass timer: TCNT_1 is a plain input cell (the harness gives its value)
-      m.wr(C.TCNT_1, "u16", inp.get("tcnt", (inp.get("tick_t0", self._t0) + C.PASS_DEF) & 0xFFFF))
+    m.wr(C.TCNT_1, "u16", inp.get("tcnt", (inp.get("tick_t0", self._t0) + C.PASS_DEF) & 0xFFFF))
     m.wr(C.TICK_C50, "u16", inp.get("tick_c50", c50))
     crc = C.CRC_B_LO + C.CRC_B_STEP * ((self._main_tick - 1) % C.CRC_B_PERIOD)
     m.wr(C.CRC_PTR_B, "u32", inp.get("crc_b", crc))
@@ -458,7 +457,7 @@ class AngleRef:
     for k, (addr, kind) in INPUT_ADDR.items():
       if k in inp:
         m.wr(addr, kind, inp[k])
-    if C.REV27_LAW and "stk_ovr" not in inp:
+    if "stk_ovr" not in inp:
       m.wr(C.STOCK_OVR_CNT, "u16", self.stock_override_model(m))
     if "speed_target" not in inp and "speed_raw" in inp:
       m.wr(C.SPEED_TARGET, "s16", inp["speed_raw"])
@@ -518,8 +517,7 @@ class AngleRef:
     # lkas_output runs after the cave and stores this tick's stock limit at 0x4A7E6 [read]
     # V6: the image's ROM (K stock or R raised) as the firmware interpolates it (consts.rom_line_fw, exact Q15); V5.3
     # keeps its floor-form model
-    self.mem.wr(C.STOCK_LIM, "s16", C.rom_limit_fw(self.mem.rd(C.SPEED, "s16"), self.rom_variant) if C.REV6
-                else C.stock_limit(self.mem.rd(C.SPEED, "s16")))
+    self.mem.wr(C.STOCK_LIM, "s16", C.rom_limit_fw(self.mem.rd(C.SPEED, "s16"), self.rom_variant))
     s = self.st
     out = {"reason": s("reason"), "fault": s("fault"), "steering": s("steering"), "mode_class": s("mode_class"),
            "slot": self.mem.rd(C.SLOT, "s16"), "slot_consumed": s("slot_consumed"),
@@ -633,8 +631,7 @@ class AngleRef:
 
   def write_permit(self):
     """Written as the last step of every call (both words). After a state fault the magic is 0, so the permit is 0."""
-    if getattr(C, "REV6", False):
-      self.dead_cells()
+    self.dead_cells()
     p = C.SEED_PERMIT_YES if self.permit_now() else 0
     self.set("permit", p)
     self.set("permit_cmp", ~p & 0xFFFF)
@@ -730,7 +727,7 @@ class AngleRef:
     self.stage_magic()
     # rc4 item I (LATCH_IMPL_SPEC 3.2): the state the previous call left, sampled before stage_ticks (a detected gap's
     # gap_reset clears both words): AUTH_HELD is set on a loss first seen while armed or steering at entry
-    self._act = bool(self.st("armed") or self.st("steering")) if C.v53_on() else False
+    self._act = bool(self.st("armed") or self.st("steering"))
     self._fault_seen = self.st("fault") != 0
     # Revision 2.5.1 (D1): a call that may steer is one whose entry state is not plain stock mode. Steering needs ARMED,
     # and in every reachable state armed or steering at entry implies mode_class 1; a corrupted flag breaks that, so the
@@ -752,8 +749,6 @@ class AngleRef:
       self._gap_any = True
       self.gap_reset()
       self.set("mode_class", mode_prev)     # stays in angle mode (the last good frame's class) so reason 12 is sent
-      if C.v53_on() and not C.REV6:
-        self.set("auth_n", 0)               # revision 3.3 I: a detected call gap restarts the 1 s at full authority
     # Revision 2.4 D: the state words checked before anything reads them (an angle-mode call after an angle-mode call,
     # calibration valid): a word outside its invariant gives STATE_FAULT, slot 0 and a re-initialised block.
     # Revision 2.5.1: gated on the entry flags (entry_live), not on mode_prev == 1 (2.5). A mode_class corrupted to
@@ -775,11 +770,10 @@ class AngleRef:
     self.stage_v53()
     v_raw = sat(self.rd(C.SPEED, "s16"), 0, C.SPEED_MAX_RAW)
     self._v6_vraw = v_raw
-    if C.REV6:                            # V6's switch: on from 40.0 km/h, off only under 38.5; in the gap only a run that steers keeps it
-      f6 = self.st("v6f")
-      hold, ends = f6 & C.V6F_ON and self.st("steering"), self.cal6_u32(C.CAL6_W_LIM) >> 16      # and off from 5 km/h past the end of the raise, on from there only 1.5 km/h lower
-      on = v_raw >= (C.GAP_V_RAW if hold else C.FAR_V_RAW) and v_raw < ends + (C.SEAM_OFF if hold else C.SEAM_ON)
-      self.set("v6f", f6 | C.V6F_ON if on else f6 & ~C.V6F_ON)
+    f6 = self.st("v6f")
+    hold, ends = f6 & C.V6F_ON and self.st("steering"), self.cal6_u32(C.CAL6_W_LIM) >> 16      # and off from 5 km/h past the end of the raise, on from there only 1.5 km/h lower
+    on = v_raw >= (C.GAP_V_RAW if hold else C.FAR_V_RAW) and v_raw < ends + (C.SEAM_OFF if hold else C.SEAM_ON)
+    self.set("v6f", f6 | C.V6F_ON if on else f6 & ~C.V6F_ON)
     self.stage_intake(v_raw)
     theta_a = self.stage_feedback()
     gap_next = not self.path_next_tick()
@@ -791,8 +785,7 @@ class AngleRef:
       self.set("steering", 0)
       self.set("reason", C.R_NO_REQUEST)
       self.set("slot_consumed", slot_entry)
-      if C.REV6:
-        self.set("rel_x", 0)            # D08a: g_ok_v6 does not run in stock mode; an old 3 may not wait there
+      self.set("rel_x", 0)            # D08a: g_ok_v6 does not run in stock mode; an old 3 may not wait there
       self.mon_follow_stock(slot_entry)   # revision 2.6.4: the monitor follows stock's own slot
       if armed_prev:
         # Leaving angle mode while ARMED was 1 (a torque or unmarked frame): one closing frame showing ARMED = 0.
@@ -819,8 +812,6 @@ class AngleRef:
     if reason != C.R_STEERING:
       self.gate_to_zero(theta_a, reason)
     else:
-      if self.v53e() & C.EN_F and not C.REV6 and not self.st("steering"):     # V6, image 5: items F and V are out
-        self.set("fp_b", mul(theta_a if theta_a is not None else 0, C.Q8))   # rc4 item F: steer() is about to run reset_loop: r_q8 = theta_a x Q8
       self.steer(theta_a, v_raw)
     closing = (gap_next or (armed_prev and not self.armed_bit()) or (fault_prev == 0 and self.st("fault") != 0)
                or self._gap)        # revision 2.4: a detected gap is reported at once (CALL_GAP, counter 0, ARMED 0)
@@ -850,10 +841,10 @@ class AngleRef:
   def v53e(self):
     """Revision 3.3: the state word v53e (0 when 3.3 is not built in: the word does not exist). rc4: v53_en is 9 bits
     (EN_U = 256); its bits 8-15 are the byte v53e_hi."""
-    return (self.st("v53e") | self.st("v53e_hi") << 8) if C.v53_on() else 0
+    return (self.st("v53e") | self.st("v53e_hi") << 8)
 
   def v53f(self):
-    return self.st("v53f") if C.v53_on() else 0
+    return self.st("v53f")
 
   def cal53_en_mask(self):
     """Revision 3.3: (v53_en, set_mask) of the cal53 block, or None when it is not valid: magic CAL53_MAGIC, each u16
@@ -892,14 +883,11 @@ class AngleRef:
       LIMP: the limp bit alone (telemetry; it also sets AUTH_LOST).
     set_id = s when the configuration and decode are consistent (whatever the mask), else 0. Returns None. The inhibit is
     v53f & v53e & EN_INHIBIT, which the caller (_fw_tick) treats as a stock inhibit (STOCK_INHIBIT, disarm)."""
-    if C.REV6:
-      self.scrub6()                       # V6-C5: the first statement of stage_v53, every call
-    if not C.v53_on():
-      return
+    self.scrub6()                       # V6-C5: the first statement of stage_v53, every call
     f = self.st("v53f")
     # rc4 item I: the kept latches are AUTH_LOST, MODE and AUTH_HELD (a value above V53F_ALL reads as all three);
     # HELD never stands without LOST
-    kept = C.V53F_MODE if C.REV6 else C.V53F_LATCHES        # V6: item I is out
+    kept = C.V53F_MODE        # V6: item I is out
     f = kept if f > C.V53F_ALL else f & kept
     if f & C.V53F_AUTH_HELD:
       f |= C.V53F_AUTH_LOST
@@ -908,8 +896,7 @@ class AngleRef:
     if self.st("cal_state") != 1 or em is None:
       self.set("v53e", 0)
       self.set("v53e_hi", 0)
-      if C.REV6:
-        self.set("set_id", 0)             # rev 3, D08 6.4: no live set decode on this call, so no set (not raised)
+      self.set("set_id", 0)             # rev 3, D08 6.4: no live set decode on this call, so no set (not raised)
       return
     en, mask = em
     self.set("v53e", en & 0xFF)
@@ -917,10 +904,6 @@ class AngleRef:
     allowed = self.rd(C.ALLOWED, "s16")
     req = self.rd(C.REQ_WORD, "u16")
     limp = req & C.LIMP_BIT
-    if not C.REV6 and (allowed < C.AUTH_LOST_BELOW or limp):
-      f |= C.V53F_AUTH_LOST
-      if getattr(self, "_act", False):     # rc4 item I: a loss seen while armed or steering at entry is held
-        f |= C.V53F_AUTH_HELD
     n = 0
     if f & C.V53F_AUTH_LOST and allowed >= C.AUTH_FULL and not limp:
       n = self.st("auth_n") + 1
@@ -928,18 +911,17 @@ class AngleRef:
       if n >= (C.AUTH_REGAIN_N if f & C.V53F_AUTH_HELD else C.AUTH_REGAIN_SHORT_N):
         f &= ~(C.V53F_AUTH_LOST | C.V53F_AUTH_HELD)
         n = 0
-    svc = req if not C.REV6 or self.st("req_l") else 0      # V6: the one watched cell written anew on every pass needs two in a row
-    if C.REV6:
-      self.set("req_l", int(req != 0))
-      odd = int(self.rd(C.SPD_SCALE, "u16") != C.SPD_SCALE_OK)      # two looks in a row at a wrong speed scale: off until the next start
-      if odd and self.st("scl_l"):
-        f |= C.V53F_MODE
-      self.set("scl_l", odd)
+    svc = req if self.st("req_l") else 0      # V6: the one watched cell written anew on every pass needs two in a row
+    self.set("req_l", int(req != 0))
+    odd = int(self.rd(C.SPD_SCALE, "u16") != C.SPD_SCALE_OK)      # two looks in a row at a wrong speed scale: off until the next start
+    if odd and self.st("scl_l"):
+      f |= C.V53F_MODE
+    self.set("scl_l", odd)
     svc |= self.rd(C.REQ_TEST, "u16") | self.rd(C.MIDPT_ARM, "u8")
     if self.rd(C.MODE_E0, "u8") or self.rd(C.MODE_E45, "u16"):
       f |= C.V53F_MODE
     a45a = self.rd(C.SVC_A45A, "u8")
-    svc |= (self.rd(C.SVC_FCFD, "u16") | a45a | (0 if C.REV6 else self.rd(C.UDS_SESSION, "u8") ^ C.UDS_DEFAULT)      # V6: a reader's session is no reason to end (note 7)
+    svc |= (self.rd(C.SVC_FCFD, "u16") | a45a | (0)      # V6: a reader's session is no reason to end (note 7)
             | (self.rd(C.CCP_FLAGS, "u8") & C.CCP_CONNECTED) | self.rd(C.CCP_UNLOCK, "u8"))
     if svc:
       f |= C.V53F_SERVICE
@@ -955,8 +937,6 @@ class AngleRef:
     if limp:
       f |= C.V53F_LIMP
     self.set("v53f", f)
-    if not C.REV6:
-      self.set("auth_n", n)
     self.set("set_id", sv if ok else 0)
 
   def disarm(self):
@@ -975,8 +955,6 @@ class AngleRef:
     self.set("mode_class", 0)
     self.set("fault", 0)
     self.set("last_ctr", 0xFF)
-    if not C.REV27_LAW:
-      self.set("since_good", 0)      # 2.8 round 3: write-only since 2.4, no longer kept
     self.set("stale_cnt", 0)
     self.set("since_acc", 0)
     self.set("jump_credit", 0)
@@ -1138,19 +1116,16 @@ class AngleRef:
             and iabs(self.st("tgt_acc")) <= 8192 * C.A_PER_TGT
             and iabs(self.st("ref_m16")) <= REF_M16_BOUND          # m_rel - m_abs of two s16 words
             # revision 2.7: the hands level 0..3, the engage blend and the H gain inside their bounds
-            and (not C.REV27_LAW or (0 <= self.st("gh") <= C.Q16
+            and (0 <= self.st("gh") <= C.Q16
                                      # revision 2.8: the self-check counter and the per-tick flags
                                      and self.st("tc_ctr") <= C.TC_CTR_BOUND and self.st("tcf") <= 3
-                                     and self.st("tc_trips") <= C.TC_TRIPS_MAX and self.st("dr_ctr") <= C.DR_N))
+                                     and self.st("tc_trips") <= C.TC_TRIPS_MAX and self.st("dr_ctr") <= C.DR_N)
             # revision 3.0: |S| <= d_max (S <= dlim <= d_max when written)
             and iabs(self.st("stall_s")) <= cal.s32("d_max") and self.st("s_fall") <= 1
             # revision 3.3: stage_v53's words (all three 0 when 3.3 is not built in)
-            and (not C.v53_on() or (self.st("v53f") <= C.V53F_ALL and (C.REV6 or self.st("auth_n") < C.AUTH_REGAIN_N)
+            and (self.st("v53f") <= C.V53F_ALL
                                     and self.st("set_id") <= C.SET_MAX
-                                    and (self.st("v53e") | self.st("v53e_hi") << 8) <= C.EN_ALL
-                                    # rc4 item F: fp_b is read in r_q8 - fp_b; with EN_F bounded so that cannot
-                                    # overflow (R_Q8_BOUND + one count: fp_b's invariant). Unchecked without EN_F
-                                    and (C.REV6 or not self.v53e() & C.EN_F or iabs(self.st("fp_b")) <= R_Q8_BOUND + C.FP_X8))))
+                                    and (self.st("v53e") | self.st("v53e_hi") << 8) <= C.EN_ALL))
             # revision 2.6.2: no w_op filter term; the history words wop_h* are raw s16 reads, every value valid
 
   def state_fault(self, theta_a):
@@ -1187,8 +1162,8 @@ class AngleRef:
     survives (round 5); an all-zero pair is the power-up pattern and becomes 0 trips."""
     if self.st("magic") == C.STATE_MAGIC:
       return
-    self.mem.wr_bytes(C.STATE_BASE, bytes(C.TK_KEEP_OFF if C.REV27_LAW else C.STATE_SIZE))   # round 5: the last word stays
-    if C.REV27_LAW and self.st("tk") == 0 and self.st("tk_cmp") == 0:
+    self.mem.wr_bytes(C.STATE_BASE, bytes(C.TK_KEEP_OFF))   # round 5: the last word stays
+    if self.st("tk") == 0 and self.st("tk_cmp") == 0:
       self.set("tk_cmp", 0xFF)          # the boot RAM march pattern: no trips yet
     self.set("magic", C.STATE_MAGIC)
     self.set("last_ctr", 0xFF)
@@ -1220,8 +1195,6 @@ class AngleRef:
     self.set("armed", 0)
 
   def stage_intake(self, v_raw):
-    if not C.REV27_LAW:
-      self.set("since_good", min(self.st("since_good") + 1, 255))
     self.set("since_acc", min(self.st("since_acc") + 1, 255))
     # Revision 2.2 (F4): the jump gate is a budget in A. Every called tick adds jump_row[v]; the budget is capped at
     # stale_ticks x jump_row[v] (the 2.1 cap on `since`); an accepted DRIVE step spends |step|. 2.1 reset the
@@ -1245,8 +1218,6 @@ class AngleRef:
       return
     ctr = self.rd(C.P_CTR, "u8")
     self.set("last_ctr", ctr)
-    if not C.REV27_LAW:
-      self.set("since_good", 0)
     self.set("stale_cnt", 0)
     req = self.rd(C.P_REQ, "u16")
     p8 = self.rd(C.P_P8, "u16")
@@ -1273,7 +1244,7 @@ class AngleRef:
       # revision 2.8 round 4 (review finding 1): from the second TRACK_FAULT of the power cycle the fault stays and
       # the cave never arms again until the boot RAM march clears the kept pair (reason 15 on every frame)
       # round 5 (review finding 2): either copy at the limit, or the kept pair broken, holds the fault
-      held = C.REV27_LAW and (self.st("tc_trips") >= C.TC_TRIPS_MAX or self.tk_count() >= C.TC_TRIPS_MAX)
+      held = (self.st("tc_trips") >= C.TC_TRIPS_MAX or self.tk_count() >= C.TC_TRIPS_MAX)
       self.set("fault", C.R_TRACK_FAULT if held else 0)
       self.set("armed", 0 if held else 1)
       self.accept(tgt)
@@ -1357,12 +1328,12 @@ class AngleRef:
       # |sum| <= 16 x 63). On the latch tick theta is set to -m_abs plus its rounded mean, i.e. to the SAS the host
       # steers by, not to the EPS's own angle up to latch_tol16 away. With latch_ticks < LATCH_AVG_N: no mean (2.9).
       ls = self.st("latch_sum")
-      if C.REV30 and agree and n <= C.LATCH_AVG_N:
+      if agree and n <= C.LATCH_AVG_N:
         ls = add(ls if n > 1 else 0, add(sas, m_abs))
         self.set("latch_sum", ls)
       if n >= self.cal.s32("latch_ticks"):
         mean = 0
-        if C.REV30 and n >= C.LATCH_AVG_N:
+        if n >= C.LATCH_AVG_N:
           h = C.LATCH_AVG_N >> 1
           mean = rtz(add(ls, h if ls >= 0 else -h), C.LATCH_AVG_SHIFT)
         self.set("ref_m16", add(sub(m_rel, m_abs), mean))
@@ -1392,7 +1363,7 @@ class AngleRef:
     # revision 2.8 round 4 (review finding 6): a slow drift the rate-scaled monitor cannot see. Quiet ticks only (wheel
     # still, no hand, SAS valid, calibration live); a leaky count of |theta - SAS| over latch_tol16 + DR_ADD16
     dc = self.st("dr_ctr")
-    if C.REV27_LAW and cal_ok and sas_ok and iabs(self.rd(C.MOTOR_W, "s16")) <= self.cal.s32("latch_w_max") \
+    if cal_ok and sas_ok and iabs(self.rd(C.MOTOR_W, "s16")) <= self.cal.s32("latch_w_max") \
        and iabs(self.rd(C.DRIVER_T, "s16")) <= self.cal.s32("hands_t_on"):
       dc = dc + 1 if iabs(sub(theta16, sas)) > self.cal.s32("latch_tol16") + C.DR_ADD16 else max(dc - 1, 0)
       self.set("dr_ctr", dc)
@@ -1403,21 +1374,19 @@ class AngleRef:
         self.latch_fault(C.R_ANGLE_MISMATCH)
       return self.theta_none()
     theta_a = mul(theta16, C.A_PER_M16)
-    if C.trim_on():
-      # Revision 3.2 P1: the law's theta is theta_law = theta + k(v) x trim. Everything above (the latch, the mismatch
-      # and drift monitors) and the engage gate (state theta16) keep raw theta; everything that takes this return value
-      # (reset_loop's pin, stage_loop, the feed-forward's hold, the stall term, ASSIST, the taper, TRACK_FAULT) the law's.
-      theta_a = add(theta_a, self.stage_trim(theta16, sas, sas_ok))
+    # Revision 3.2 P1: the law's theta is theta_law = theta + k(v) x trim. Everything above (the latch, the mismatch
+    # and drift monitors) and the engage gate (state theta16) keep raw theta; everything that takes this return value
+    # (reset_loop's pin, stage_loop, the feed-forward's hold, the stall term, ASSIST, the taper, TRACK_FAULT) the law's.
+    theta_a = add(theta_a, self.stage_trim(theta16, sas, sas_ok))
     return theta_a
 
   def theta_none(self):
     """No reference this tick (not latched, or unlatched on this call): THETA 0. Revision 3.2 P1: the trim resets with it
     (trim_q16, trim_app, trim_learn 0), so a new latch always starts the trim from 0. Returns None."""
     self.set("theta16", 0)
-    if C.trim_on():
-      self.set("trim_q16", 0)
-      self.set("trim_app", 0)
-      self.set("trim_learn", 0)
+    self.set("trim_q16", 0)
+    self.set("trim_app", 0)
+    self.set("trim_learn", 0)
     return None
 
   def stage_trim(self, theta16, sas, sas_ok):
@@ -1431,7 +1400,7 @@ class AngleRef:
     rtz(trim_app x A_PER_M16, 8), A. Widths: |target - trim| <= 2^21, x 26 < 2^26; k x 4096 <= 2^27."""
     v_raw = sat(self.rd(C.SPEED, "s16"), 0, C.SPEED_MAX_RAW)
     trim = ssat(self.st("trim_q16"), C.TRIM_MAX)
-    a_on = self.v53e() & C.EN_A and not C.REV6      # revision 3.3 A: learn from 20 km/h, applied at every speed (k = 1)
+    a_on = False      # revision 3.3 A: learn from 20 km/h, applied at every speed (k = 1)
     quiet = (v_raw >= (C.TRIM_V_LEARN_A if a_on else C.TRIM_V_LEARN) and sas_ok and iabs(self.rd(C.MOTOR_W, "s16")) <= C.TRIM_W
              and iabs(self.rd(C.DRIVER_T, "s16")) <= C.TRIM_T and iabs(self.st("slot_consumed")) <= C.TRIM_SLOT)
     if quiet:
@@ -1452,9 +1421,7 @@ class AngleRef:
     w = iabs(self.rd(C.MOTOR_W, "s16"), C.S16_SYM)
     t = iabs(self.rd(C.DRIVER_T, "s16"), C.S16_SYM)
     base = add(cal.s32("mm_tol16"), rtz(mul(cal.s32("mm_kw_q16"), w), 16))
-    if C.REV27_LAYOUT:                # 2.8 round 3: mm_kt left the block (it was 0)
-      return base
-    return add(base, rtz(mul(cal.s32("mm_kt_q16"), t), 16))
+    return base
 
   # ---- stage 1: gate (evaluated after intake/feedback so it sees this tick's frame) -------------------------------
   def g_ok(self):
@@ -1474,12 +1441,9 @@ class AngleRef:
       self.set("ginv", ginv)
     # Revision 2.6.4 (P1): both rates capped by code constants, whatever the block holds (the range check refuses a
     # word above them first; the cap is the second, independent barrier).
-    if C.REV27_LAW:
-      # Revision 2.7: the rate in 1/1024 output unit per tick, capped in code at floor(stock's step x 1024) = 5296;
-      # slot step = floor(rl_q10 / (G x 1024) in slot units) = floor(rl_q10 x GINV / 2^24): never above stock's rate.
-      self.set("rl_slot", max(1, mul_shr(min(self.cal.s32("rl_q10"), C.RL_Q10_MAX), ginv, C.GINV_SHIFT)))
-    else:
-      self.set("rl_slot", max(1, mul_shr(min(self.cal.s32("rl_d"), C.RL_D_MAX), ginv, C.SLOT_SHIFT)))
+    # Revision 2.7: the rate in 1/1024 output unit per tick, capped in code at floor(stock's step x 1024) = 5296;
+    # slot step = floor(rl_q10 / (G x 1024) in slot units) = floor(rl_q10 x GINV / 2^24): never above stock's rate.
+    self.set("rl_slot", max(1, mul_shr(min(self.cal.s32("rl_q10"), C.RL_Q10_MAX), ginv, C.GINV_SHIFT)))
     rel = min(self.cal.s32("rl_release_d"), C.RL_RELEASE_D_MAX)
     # Release rounds UP (revision 2): at least rl_release_d output units per tick at every G. Rounding down, as
     # revision 1 did, made the release up to 1/(n+1) slower than calibrated (766 instead of 575 ticks for rl 3).
@@ -1488,7 +1452,7 @@ class AngleRef:
 
   def stage_gate(self, inhibit):
     """Reason for this tick, in priority order. Only R_STEERING lets the loop write a non-zero slot."""
-    if self.st("cal_state") != 1 or not (self.g_ok_v6() if C.REV6 else self.g_ok()):   # V6-C2
+    if self.st("cal_state") != 1 or not (self.g_ok_v6()):   # V6-C2
       return C.R_CAL_INVALID
     if self.st("fault"):
       # Revision 2.5.1 D3: the fault word is the reason; one outside {3, 4, 5, 9} (corrupted on a call the state check
@@ -1507,7 +1471,7 @@ class AngleRef:
     # run asked for while the wheel turns fast enough to open a lag gap waits for it to slow (availability only).
     # theta16 and the SAS are s16, so the difference is at most 65535 (no s32 risk).
     # Round 5 (review finding 1): the gate has its own code tolerance GATE_TOL16 (2.25 deg), wider than latch_tol16.
-    if C.REV27_LAW and not self.st("steering") and iabs(sub(self.st("theta16"), self.rd(C.SAS, "s16"))) > C.GATE_TOL16:
+    if not self.st("steering") and iabs(sub(self.st("theta16"), self.rd(C.SAS, "s16"))) > C.GATE_TOL16:
       return C.R_ANGLE_INVALID
     if self.speed_untrusted():
       return C.R_SPEED_INVALID      # revision 2.2: not latched; the next trusted tick re-engages bumplessly
@@ -1527,19 +1491,14 @@ class AngleRef:
     self.set("g_auth", 0)
     self.set("gl", C.Q16)
     self.set("law_latched", 0)
-    if not C.REV27_LAW:
-      self.set("hi_ctr", 0)            # 2.8 round 3: the own raw latch counter is gone (owner 2026-12-10)
     self.set("off_ctr", 0)
     self.set("sat_last", 0)
-    if not C.REV27_LAW:
-      self.set("clamp_flag", 0)       # 2.8 round 3: TGT_CLAMP is id_flags' alone
-    if C.REV27_LAW:
-      self.set("hands", 0)
-      self.set("h_ctr", 0)
-      self.set("hand_ctr", 0)
-      self.set("gh", C.Q16)
-      self.set("tc_ctr", 0)             # revision 2.8
-      self.set("tcf", 0)
+    self.set("hands", 0)
+    self.set("h_ctr", 0)
+    self.set("hand_ctr", 0)
+    self.set("gh", C.Q16)
+    self.set("tc_ctr", 0)             # revision 2.8
+    self.set("tcf", 0)
     self.set("stall_s", 0)                # revision 3.0
     self.set("s_fall", 0)
     self.wop_reset()                     # revision 2.6.2: the w_op history primed (2.6.0-2.6.1: wop_f = 0)
@@ -1572,7 +1531,7 @@ class AngleRef:
     Revision 2.6.4 (P2): every slot value passes the slew monitor first (slew_ok); a refused one is never written. g is
     this call's G read (the snapshot) on the steering path (steer) and 0 on the gate and state-fault paths, where the
     slot may only fall toward 0 (G 0 is outside MON_G_MIN..MON_G_MAX: every step away from 0 is refused)."""
-    if not (self.slew_ok_v6(s, g) if C.REV6 else self.slew_ok(s, g)):   # V6-C3
+    if not (self.slew_ok_v6(s, g)):   # V6-C3
       s = self.slew_trip()
     self.mem.wr(C.SLOT, "s16", ssat(s, C.S16_SYM))
     self.set("slot_consumed", s)
@@ -1648,14 +1607,14 @@ class AngleRef:
     if fresh:
       self.reset_loop(theta_a)
       self.set("steering", 1)
-    dl, stock_binds = self.d_limit_v6(v_raw) if C.REV6 else self.d_limit()   # V6-C1
+    dl, stock_binds = self.d_limit_v6(v_raw)   # V6-C1
     # Revision 2.3 P1: the authority table A(v) tightens the saturation of D and of the pre-slot value, nowhere else.
     # It binds (AUTH_CLIP) only when strictly below min(d_max, stock limit); on a tie the older limit is reported, so a
     # table with every entry >= min(d_max, STOCK_TABLE_MAX) changes no bit of 2.2's behaviour or telemetry.
     # Revision 2.8 round 3: A(v) no longer tightens D (auth_limit removed; every 2.8 calibration has A = d_max, the
     # for-car path refuses one that does not); it still clamps the feed-forward (ff_clamp). AUTH_CLIP stays 0.
     a = self.auth_cap(v_raw)
-    self._auth_binds = (a < dl) and not C.REV27_LAW
+    self._auth_binds = False
     self._dlim = a if self._auth_binds else dl
     self._stock_binds = stock_binds and not self._auth_binds
     c_a = self.stage_clamp(v_raw)
@@ -1663,14 +1622,13 @@ class AngleRef:
     # (the 2.7 engage blend left in 2.8 round 3: eng_q8 was 0 at every knot of every 2.7 calibration)
     self.stage_shaper(c_a)
     d, taper_k = self.stage_loop(theta_a, v_raw)
-    if C.REV6:
-      self.sec_check(v_raw)               # V6-C14, in stage_authority's place; it runs stage_authority at its end
+    self.sec_check(v_raw)               # V6-C14, in stage_authority's place; it runs stage_authority at its end
     self.stage_authority()
     gain = self.stage_law(theta_a)
     # Revision 2.7: gain 0 with the latch set is the hand-over (AUTHORITY_ZERO, the slot on the release ramp). A zero
     # that H made (not latched: g_auth >= auth_step > 0 and GL >= law_up > 0 after their stages) is ordinary steering
     # with gain 0: stage_output asks for 0 and the slot goes there at the normal slew (rl_slot), reason STEERING.
-    if gain == 0 and (not C.REV27_LAW or self.st("law_latched")):
+    if gain == 0 and (self.st("law_latched")):
       self.set("reason", C.R_AUTHORITY_ZERO)
       self.set("sat_last", 0)
       self.write_slot(self.release(), self.rd(C.G_ADDR, "s16"))
@@ -1678,7 +1636,7 @@ class AngleRef:
     s = self.stage_output(d, gain, taper_k, theta_a)
     # Revision 2.8: the tracking self-check on the slot about to be written; a trip latches TRACK_FAULT and this tick
     # already goes the fault's way (loop reset, the slot on the release ramp from what was delivered)
-    if C.REV27_LAW and self.track_check(theta_a, v_raw, s, gain, taper_k):
+    if self.track_check(theta_a, v_raw, s, gain, taper_k):
       self.latch_fault(C.R_TRACK_FAULT)
       n = min(max(self.st("tc_trips"), self.tk_count()) + 1, C.TC_TRIPS_MAX)
       self.set("tc_trips", n)
@@ -1691,21 +1649,18 @@ class AngleRef:
 
   def stage_clamp(self, v_raw):
     v_in = v_raw
-    if C.REV6 and self.st("v6f") & C.V6F_ON:
+    if self.st("v6f") & C.V6F_ON:
       v_raw = max(v_raw, C.FAR_V_RAW)     # in the gap the word for 40 km/h
     lim = mul(self.cal.u16("clamp_row", v_raw), C.A_PER_TGT)
     lim = min(lim, self.cal.s32("cap_a"))
     t = self.st("tgt_acc")
     c = ssat(t, lim)
-    if not C.REV27_LAW:
-      self.set("clamp_flag", 1 if c != t else 0)
     if c != t:
       self.set_flag(C.ID_TGT_CLAMP)
     self._lim = lim
     # revision 2.2: the shaper's rate limit at this tick's speed, min(rate_max, rate_row[v]) (jerk-limited table)
     self._rate = self.shaper_rate(v_in)
-    if C.v6_step(7):
-      self.envelope(lim)               # V6-C6 (COND step 7): stage_clamp_v6 = stage_clamp + the envelope lines
+    self.envelope(lim)               # V6-C6 (COND step 7): stage_clamp_v6 = stage_clamp + the envelope lines
     return c
 
   def stage_blend(self, c_a, v_raw):
@@ -1756,7 +1711,7 @@ class AngleRef:
 
   def flags(self):
     """The option flags: the block's word, or (2.8 round 3, the word left the block) both options on."""
-    return (C.FLAG_WOP_LPF | C.FLAG_FF_CAP) if C.REV27_LAYOUT else self.cal.s32("flags")
+    return (C.FLAG_WOP_LPF | C.FLAG_FF_CAP)
 
   def ff_cap(self, v_raw):
     """Revision 2.3 P2: F(v), output units, from ffcap_d (F <= A at every knot), or None when FLAG_FF_CAP is clear."""
@@ -1806,16 +1761,15 @@ class AngleRef:
       v = 0
     if at_clamp or r == lim8 or r == -lim8:
       self.set_flag(C.ID_SHAPER_CLAMP)
-    if C.REV30 and C.REV31:
-      # Revision 3.1 (ERRATA Q6): the reference crossed zero on this update (the old and the new r_q8 strictly on
-      # opposite sides; 0 on either side is no crossing) while moving faster than v_freeze (a manoeuvre: the integrator
-      # is frozen and would carry the last curve's correction into the mirrored one with the wrong sign; a wiggle
-      # about centre on a straight is slower, and there the integrator holds the road's bias and keeps it): the
-      # integrator keeps at most I_ZC output units. Here, not in stage_loop: the old r is in hand and no state is
-      # needed.
-      r_old = self.st("r_q8")
-      if ((r_old > 0 and r < 0) or (r_old < 0 and r > 0)) and iabs(v) > self.cal.s32("v_freeze_q8"):
-        self.set("i_q16", ssat(self.st("i_q16"), C.I_ZC * C.Q16))
+    # Revision 3.1 (ERRATA Q6): the reference crossed zero on this update (the old and the new r_q8 strictly on
+    # opposite sides; 0 on either side is no crossing) while moving faster than v_freeze (a manoeuvre: the integrator
+    # is frozen and would carry the last curve's correction into the mirrored one with the wrong sign; a wiggle
+    # about centre on a straight is slower, and there the integrator holds the road's bias and keeps it): the
+    # integrator keeps at most I_ZC output units. Here, not in stage_loop: the old r is in hand and no state is
+    # needed.
+    r_old = self.st("r_q8")
+    if ((r_old > 0 and r < 0) or (r_old < 0 and r > 0)) and iabs(v) > self.cal.s32("v_freeze_q8"):
+      self.set("i_q16", ssat(self.st("i_q16"), C.I_ZC * C.Q16))
     self.set("r_q8", r)
     self.set("v_q8", v)
 
@@ -1866,8 +1820,6 @@ class AngleRef:
     e = ssat(sub(rtz(r, 8), theta_a), cal.s32("e_sat_a"))
     w_op = self.stage_wop()
     w_ff = mul_shr(v, cal.s32("rate_a2w_q8"), 16)
-    if not C.REV27_LAYOUT:              # 2.8 round 3: kff (1.0 at every knot) left the block
-      w_ff = mul_shr(w_ff, self.interp("kff_q16", v_raw), 16)
     i_term = rtz(self.st("i_q16"), 16)
     # Revision 2.6: the PD fallback (FLAG_LOOP_PD, bit 0 up to 2.5.4) is removed; the cascade is the only loop.
     w_ref = ssat(add(mul_shr(self.interp("kpo_q16", v_raw), e, 16), w_ff), cal.s32("w_ref_max"))
@@ -1876,18 +1828,16 @@ class AngleRef:
     self._ffd = self.ff_dlim(self.stage_ff(v_raw))      # in->ff of the cave, read by sec_check (not state)
     d = add(d, self._ffd)
     ast = 0
-    if C.REV27_LAW:
-      # Revision 2.8: an assisting hand gets no output against it (the demand floored at 0 in the direction of travel)
-      ast, dr = self.stage_assist(theta_a, v_raw)
-      if ast and ((dr > 0 and d < 0) or (dr < 0 and d > 0)):
-        d = 0
+    # Revision 2.8: an assisting hand gets no output against it (the demand floored at 0 in the direction of travel)
+    ast, dr = self.stage_assist(theta_a, v_raw)
+    if ast and ((dr > 0 and d < 0) or (dr < 0 and d > 0)):
+      d = 0
     dlim = self._dlim
-    taper_k = self.taper_v6(theta_a) if C.REV6 else self.taper(theta_a)   # V6-C4
+    taper_k = self.taper_v6(theta_a)   # V6-C4
     t_abs = iabs(self.rd(C.DRIVER_T, "s16"), C.S16_SYM)
     sv = 0
-    if C.REV30:
-      sv = self.stall_term(d, e, w_ref, w_op, dlim, taper_k, t_abs, ast)
-      d = add(d, sv)
+    sv = self.stall_term(d, e, w_ref, w_op, dlim, taper_k, t_abs, ast)
+    d = add(d, sv)
     self.set("d_pre", d)
     d_sat = ssat(d, dlim)
     if d_sat != d:
@@ -1905,19 +1855,19 @@ class AngleRef:
               or sat_out or self.taper_freezes(taper_k, d_sat, theta_a) or self.st("law_latched")
               # revision 2.7: frozen while H holds the gain below full (the previous tick's gh: stage_law runs after
               # this stage), so the integrator does not wind up against the hand and the hand-back is bumpless
-              or (C.REV27_LAW and self.st("gh") < C.Q16)
+              or (self.st("gh") < C.Q16)
               or ast                         # revision 2.8: frozen while an assisting hand carries the wheel
               # revision 3.0: and while the stall term is on (at the limit, as sat_out)
-              or (C.REV30 and sv != 0))
-    if C.REV30 and (sat_out or sv != 0):
+              or (sv != 0))
+    if (sat_out or sv != 0):
       self.set_flag(C.ID_AT_LIMIT)          # revision 3.0 (F4)
     i = self.st("i_q16")
     if not frozen:
       # Revision 2.6: the integrator sees the error saturated to +-E_INT_SAT (1 deg)
       step = ssat(mul_shr(self.interp("ki_q16", v_raw), ssat(e, C.E_INT_SAT), 0), cal.s32("i_step_max_q16"))
       # rc4 item 5a (EN_U): the threshold is I_FAST_E_A_U (0.5 deg) instead of I_FAST_E_A (2 deg); nothing else changes
-      e_fast = C.I_FAST_E_A_U if self.v53e() & C.EN_U and not C.REV6 else C.I_FAST_E_A
-      if C.REV30 and C.REV31 and ((i > 0 and e < 0) or (i < 0 and e > 0)) and iabs(e) > e_fast:
+      e_fast = C.I_FAST_E_A
+      if ((i > 0 and e < 0) or (i < 0 and e > 0)) and iabs(e) > e_fast:
         # Revision 3.1 (ERRATA Q6): the integrator opposes an error above I_FAST_E_A (it holds a correction learned on
         # the other side of a reversal): it unwinds I_FAST times as fast and stops at zero. Sign tests, not i x e
         # (that product leaves s32).
@@ -1993,7 +1943,7 @@ class AngleRef:
       # hand assists when either is beyond ast_db on the hand's side and the wheel is past it by at most ast_a(v). With
       # the target alone the hand counts as soon as the target has come round to the driver's side, while the shaped
       # reference still lags it.
-      for ref in (rtz(self.st("r_q8"), 8), self._c if C.REV29 else None):
+      for ref in (rtz(self.st("r_q8"), 8), self._c):
         if ref is None:
           continue
         dr = 1 if ref > db else (-1 if ref < -db else 0)
@@ -2068,14 +2018,13 @@ class AngleRef:
       # demand is already toward r and the slew limiter is bringing the slot round at its full rate. The EPS is doing
       # all it may and the wheel cannot follow before the output has crossed zero: hold. Bounded: the limiter takes
       # the slot from the limit through zero in a fixed time, after which dtw >= 0 and the tick is judged as before.
-      unw = C.REV30 and C.REV31 and rl == 1 and dtw < 0 and mul(self.st("d_pre"), tw) > 0
+      unw = rl == 1 and dtw < 0 and mul(self.st("d_pre"), tw) > 0
       if not (gain < C.Q16 or (self.st("tcf") & 1) or taper_k < C.Q16 or appr or stall or led or unw):
         wrong = rl == 0 and dtw < -(dlim * 128)
-        if C.REV30 and C.REV31:
-          # Revision 3.1 (Q2): and beyond the feed-forward's own push away from r. With the wheel past r on the
-          # feed-forward's side, an outward output up to the feed-forward is the hold the law asks for at r, not a
-          # wrong-way push. A feed-forward toward r (ffw >= 0) changes nothing: dtw < 0 <= ffw.
-          wrong = wrong and dtw < ffw
+        # Revision 3.1 (Q2): and beyond the feed-forward's own push away from r. With the wheel past r on the
+        # feed-forward's side, an outward output up to the feed-forward is the hold the law asks for at r, not a
+        # wrong-way push. A feed-forward toward r (ffw >= 0) changes nothing: dtw < 0 <= ffw.
+        wrong = wrong and dtw < ffw
         c = add(c, C.TC_KW if wrong else 1)
     self.set("tc_ctr", c)
     return c >= n
@@ -2116,17 +2065,7 @@ class AngleRef:
     cal = self.cal
     r_a = rtz(self.st("r_q8"), 8)
     ff_s = mul_shr(self.interp("ks_q16", v_raw), r_a, 16)
-    if self.v53e() & C.EN_F and not C.REV6:
-      # rc4 item F (PERF_DESIGN item 3, the region-2 stage_ff_v53): the friction fraction keyed on reference travel,
-      # a leaky play of one target count. fp_b was seeded to theta_a x Q8 when this run's steer() started (fw_tick).
-      r = self.st("r_q8")
-      b = self.st("fp_b")
-      b = add(b, rtz(sub(r, b), C.FP_LEAK))
-      b = sat(b, sub(r, C.FP_X8), add(r, C.FP_X8))
-      self.set("fp_b", b)
-      frac = mul(sub(r, b), C.Q16 // C.FP_X8)
-    else:
-      frac = ssat(mul_shr(self.st("v_q8"), cal.s32("ff_knee_recip_q24"), 8), C.Q16)
+    frac = ssat(mul_shr(self.st("v_q8"), cal.s32("ff_knee_recip_q24"), 8), C.Q16)
     ff_f = mul_shr(self.interp("kf_d", v_raw), frac, 16)
     ff = add(ff_s, ff_f)
     cap = self.ff_cap(v_raw)
@@ -2147,19 +2086,15 @@ class AngleRef:
     D is cut to, where the feedback cannot act on it (first V5 drive: KS x r at 2 to 3 times the stock limit through
     a reversal). Applied in stage_loop, where the cave has dlim (controller.c: in->ff = ssat(stage_ff(v_raw), in->dlim)).
     Rewrites _ffo, the copy track_check reads. With REV31 off the identity."""
-    if C.REV30 and C.REV31:
-      ff = ssat(ff, self._dlim)
-      self._ffo = ff
+    ff = ssat(ff, self._dlim)
+    self._ffo = ff
     return ff
 
   def kv_term(self, v_raw):
     """Revision 2.6.1: ssat(rtz(kv(v) x v_q8, 16), kv_sat), output units. |kv(v)| <= 3 x KV_MAX_Q16 even on a block
     whose axis is corrupted but in range (interp, width_proof) and |v_q8| <= RATE_CAP_Q8, so the product stays below
     2^31 before the shift."""
-    if self.v53e() & C.EN_V and not C.REV6:      # rc4 item V: the table KV53_Q16 on the calibration's speed axis
-      kvq = self.interp_tab(C.KV53_Q16, v_raw)
-    else:
-      kvq = self.interp("kv_q16", v_raw)
+    kvq = self.interp("kv_q16", v_raw)
     kv = mul_shr(kvq, self.st("v_q8"), 16)
     return ssat(kv, self.cal.s32("kv_sat"))
 
@@ -2203,38 +2138,7 @@ class AngleRef:
     ticks above law_hi with the reference pinned to the wheel; release after law_release_n ticks below law_toff.
     Returns the output gain min(g_auth, GL), Q16."""
     cal = self.cal
-    if C.REV27_LAW:
-      return self.stage_law27(theta_a)
-    t = iabs(self.rd(C.DRIVER_T, "s16"), C.S16_SYM)
-    if not self.st("law_latched"):
-      hi = min(self.st("hi_ctr") + 1, 255) if t > cal.s32("law_hi") else 0
-      self.set("hi_ctr", hi)
-      if hi >= cal.s32("law_latch_n"):
-        self.set("law_latched", 1)
-        self.set("off_ctr", 0)
-        self.set("gl", 0)
-    else:
-      off = min(self.st("off_ctr") + 1, 255) if t < cal.s32("law_toff") else 0
-      self.set("off_ctr", off)
-      if off >= cal.s32("law_release_n"):
-        self.set("law_latched", 0)
-        self.set("hi_ctr", 0)
-    if self.st("law_latched"):
-      self.set("gl", 0)
-      self.set("r_q8", mul(theta_a, C.Q8))
-      self.set("v_q8", 0)
-      self.set("i_q16", 0)
-      self.set("rej", 0)
-      self.set("since_acc", 0)
-      self.set("jump_credit", 0)
-      return 0
-    gt, gl = self.law_gt(t), self.st("gl")
-    if gt < gl:
-      gl = max(gt, sub(gl, cal.s32("law_dn_q16")))
-    else:
-      gl = min(gt, add(gl, cal.s32("law_up_q16")))
-    self.set("gl", gl)
-    return min(self.st("g_auth"), gl)
+    return self.stage_law27(theta_a)
 
   def stage_law27(self, theta_a):
     """Revision 2.7. No gain ramp: the output gain is min(g_auth, GL, GH), GL only rising (law_up per tick, after a
@@ -2265,23 +2169,14 @@ class AngleRef:
       # only while the hand and the previous slot are strictly opposite), so the hand-over bound starts afresh
       sc = self.st("slot_consumed")
       quiet = t < cal.s32("law_toff")
-      agree = C.REV29 and (self.st("tcf") & 1) and not ((tm > 0 and sc < 0) or (tm < 0 and sc > 0))
+      agree = (self.st("tcf") & 1) and not ((tm > 0 and sc < 0) or (tm < 0 and sc > 0))
       off = min(self.st("off_ctr") + 1, 255) if (quiet or agree) else 0
       self.set("off_ctr", off)
       if off >= cal.s32("law_release_n"):
         self.set("law_latched", 0)
     # hands-on level. 2.8 round 3: latched only (3 or 0); the press level (1) left with its words (logs only)
     h, c = self.st("hands"), self.st("hand_ctr")
-    if C.REV27_LAYOUT:
-      h, c = (3 if self.st("law_latched") else 0), self.st("hand_ctr")
-    elif h:
-      c = min(c + 1, 255) if t <= cal.s32("hands_t_off") else 0
-      if c >= cal.s32("hands_n_off"):
-        h, c = 0, 0
-    else:
-      c = min(c + 1, 255) if t > cal.s32("hands_t_on") else 0
-      if c >= cal.s32("hands_n_on"):
-        h, c = 1, 0
+    h, c = (3 if self.st("law_latched") else 0), self.st("hand_ctr")
     if self.st("law_latched"):
       h = 3
     elif h:
@@ -2290,12 +2185,6 @@ class AngleRef:
     self.set("hand_ctr", c)
     if self.st("law_latched"):
       self.set("gl", 0)
-      # Revision 2.9 (tester drive, route A 295.6 s): the reference is no longer pinned to the wheel while latched; the
-      # shaper keeps following the target, so the release restarts from the target's own state (position and rate),
-      # not from the wheel at rest
-      if not C.REV29:
-        self.set("r_q8", mul(theta_a, C.Q8))
-        self.set("v_q8", 0)
       self.set("i_q16", 0)
       self.set("rej", 0)
       self.set("since_acc", 0)
@@ -2339,22 +2228,20 @@ class AngleRef:
     x = mul_shr(d, gain, 16)
     if (x > 0 and theta_a > 0) or (x < 0 and theta_a < 0):
       x = mul_shr(x, taper_k, 16)
-    if not C.REV27_LAYOUT:              # 2.8 round 3: the global scale (1.0) left the block
-      x = mul_shr(x, cal.s32("global_scale_q16"), 16)
     x = ssat(x, self._dlim)          # min(d_max, stock limit, A(v)); a no-op after D's saturation, kept as the last word
     self._x = x                      # harness-visible copy for the property tests (not state)
     # Native sign: positive slot moves the motor angle positive = op angle negative [inferred, REPORT.md "Signs"].
     # V6-C9 (rev 6, D13): the literal 0x4DE68 names mul_shr14_env (the envelope cut, outward only, at the slew's pace)
-    s_req = ssat(-(self.mul_shr14_env(x, self.st("ginv")) if C.REV6 else mul_shr(x, self.st("ginv"), C.SLOT_SHIFT)),
+    s_req = ssat(-(self.mul_shr14_env(x, self.st("ginv"))),
                  C.S16_SYM)
     p = self.st("slot_consumed")
     s = rate_limit(s_req, p, self.st("rl_slot"))
-    if C.REV29 and C.REV27_LAW and (self.fast_fall(p) or (C.REV30 and self.st("s_fall"))):
+    if (self.fast_fall(p) or (self.st("s_fall"))):
       # Revision 3.0: also after a stall (s_fall): the slot held at the limit by S falls toward the request at the
       # release step, on the slew monitor's toward-0 line (fall_fast), so the wheel unwinds as soon as the reference
       # passes it instead of waiting out the build-rate slew from the full limit
       s = fall_fast(s, s_req, p, self.st("rl_rel_slot"))
-    if C.REV30 and s == s_req:
+    if s == s_req:
       self.set("s_fall", 0)
     self.set("sat_last", 1 if s != s_req else 0)
     if s != s_req:
@@ -2385,11 +2272,8 @@ class AngleRef:
         page = C.PAGE_IDENT
         self.set("page_ix", 0)
       else:
-        if C.REV27_LAYOUT:   # 2.8 round 3 (audit B3): one counter; every write sets both words equal
-          cf = cs = self.next_ctr("ctr_fast")
-          self.set("ctr_slow", cs)
-        else:
-          cf, cs = self.next_ctr("ctr_fast"), self.next_ctr("ctr_slow")
+        cf = cs = self.next_ctr("ctr_fast")
+        self.set("ctr_slow", cs)
         ix = self.st("page_ix") % len(C.PAGE_SEQ)
         self.set("page_ix", (ix + 1) % len(C.PAGE_SEQ))
         page = C.page_seq()[ix]           # revision 3.2 P1: PAGE_SEQ_32 (TRIM in the second LOOP slot)
@@ -2406,8 +2290,6 @@ class AngleRef:
     spd_first is set by a counter-0 frame, cleared by the first frame whose counter is neither 0 nor 1, and while set
     a counter-1 frame carries page SPEED (the cycle's own page is skipped; page_ix is not touched). M (EN_M): a
     counter-0 frame restarts the measurement sub-cycle (tele_ix 0). Returns the page to build."""
-    if not C.v53_on():
-      return page
     en = self.v53e()
     if en & C.EN_T:
       sf = self.st("spd_first")
@@ -2438,9 +2320,8 @@ class AngleRef:
 
   def frame_fast(self, ctr):
     theta = self.st("theta16")
-    if C.trim_on():
-      # revision 3.2 P1: THETA on the wire is theta_law, 1/16 deg (owner 2026-12-17: the wire carries what the law tracks)
-      theta = ssat(add(theta, rtz(self.st("trim_app"), 8)), C.S16_SYM)
+    # revision 3.2 P1: THETA on the wire is theta_law, 1/16 deg (owner 2026-12-17: the wire carries what the law tracks)
+    theta = ssat(add(theta, rtz(self.st("trim_app"), 8)), C.S16_SYM)
     ref = ssat(rtz(self.st("r_q8"), 12), C.S16_SYM)
     rate = sat(rtz(-self.rd(C.MOTOR_W, "s16"), 2), -2047, 2047)
     reason = self.st("reason")
@@ -2460,24 +2341,21 @@ class AngleRef:
     run = self.st("steering") and not self.st("law_latched")
     opp = 1 if (run and self.st("h_ctr") > self.cal.s32("h_n")) else 0
     # revision 2.8: bit 6 ASSIST (steering, not latched). Bit 5 stays 0: AT_LIMIT was dropped for code space
-    tcf = self.st("tcf") if C.REV27_LAW else 0
+    tcf = self.st("tcf")
     ast = 1 if (run and tcf & 1) else 0
     return h | (opp << 2) | (ast << 5)          # 2.8 round 3: bit 3 (DRV_SIGN, the sign of LAW DRIVER) dropped
 
   def frame_slow(self, ctr, page):
-    flags = self.st("id_flags") | (C.ID_TGT_CLAMP if (self.st("clamp_flag") and not C.REV27_LAW) else 0)
+    flags = self.st("id_flags") | (0)
     b = bytes([(C.LAYOUT_VERSION << 4) | ctr, (page << 5) | (flags & C.ID_BYTE1_MASK)]) + struct.pack(">h", self.st("slot_last"))
     if page == C.PAGE_IDENT:
       p = bytes([C.BUILD_ID]) + struct.pack(">H", self.cal.s32("cal_id") & 0xFFFF)
     elif page == C.PAGE_LAW:
       drv = sat(rtz(mul(-self.rd(C.DRIVER_T, "s16"), 10), 8), -127, 127)
-      if C.REV27_LAW:   # interface contract 5.2: AUTH = min(authority, post-latch ramp, H gain) >> 8; byte 5 =
-        # LAW_LATCHED << 7, bits 6:0 = 0 (the YIELD field of rounds 1-2: no yield is built)
-        # 2.8 round 3: bits 6:0 = SEEDS (the seed count's low 7 bits; it moved here from page TBAR)
-        p = bytes([min(255, min(self.st("g_auth"), self.st("gl"), self.st("gh")) >> 8),
-                   (self.st("law_latched") << 7) | (self.seed_count_byte() & 0x7F)])
-      else:
-        p = bytes([min(255, self.st("g_auth") >> 8), (self.st("law_latched") << 7) | min(127, self.st("gl") >> 9)])
+      # LAW_LATCHED << 7, bits 6:0 = 0 (the YIELD field of rounds 1-2: no yield is built)
+      # 2.8 round 3: bits 6:0 = SEEDS (the seed count's low 7 bits; it moved here from page TBAR)
+      p = bytes([min(255, min(self.st("g_auth"), self.st("gl"), self.st("gh")) >> 8),
+                 (self.st("law_latched") << 7) | (self.seed_count_byte() & 0x7F)])
       p += struct.pack(">b", drv)
     elif page == C.PAGE_LOOP:
       i12 = ssat(rtz(self.st("i_q16"), 16), 2047)
@@ -2487,13 +2365,12 @@ class AngleRef:
     elif page == C.PAGE_MOTOR:
       # layout 4: byte 6 bit 0 = SHAPER_CLAMP (id_flags bit 5; it left byte 1 for AUTH_CLIP)
       b6 = 1 if flags & C.ID_SHAPER_CLAMP else 0
-      if C.REV27_LAW:
-        b6 |= self.wire_hands() << 1
+      b6 |= self.wire_hands() << 1
       if self.v53e() & C.EN_T:      # revision 3.3 T: bit 4 SET_BAD, bit 5 FINE_BAD, bit 7 LIMP
         f = self.st("v53f")
         b6 |= (f & (C.V53F_SET_BAD | C.V53F_FINE_BAD)) << 1 | (f & C.V53F_LIMP) << 2
       p = struct.pack(">h", self.rd(C.MOTOR_CMD, "s16")) + bytes([b6])
-    elif page == C.PAGE_TRIM and C.trim_on():
+    elif page == C.PAGE_TRIM:
       # revision 3.2 P1: page TRIM (id 4, TBAR's up to layout 4): TRIM s16 in 1/4096 deg, byte 6 bit 0 LEARN
       b6 = self.st("trim_learn") & 1
       p45 = struct.pack(">h", ssat(rtz(self.st("trim_q16"), 8), C.TRIM_MAX >> 8))
@@ -2503,9 +2380,9 @@ class AngleRef:
         if self.v53e() & C.EN_M:    # rc4 item M: sub-page k of 8 (tele_ix & 7), advanced on every TRIM-id page
           k = self.st("tele_ix") & 7
           self.set("tele_ix", (k + 1) & 7)
-        if k != 7 and (C.REV6 or k & 1):            # V6: only the pass timer (k = 7) is left of the measurements
+        if k != 7:            # V6: only the pass timer (k = 7) is left of the measurements
           b6 |= self.st("set_id") << 1
-          if C.REV6 and self.v53e() & C.EN_M and k in C.LIMIT_SUBPAGES:
+          if self.v53e() & C.EN_M and k in C.LIMIT_SUBPAGES:
             return self.limit_page(b, k)  # V6-T1: built as the odd-k arm, then rewritten as page LIMIT
         else:
           # rc4 item M (LATCH_IMPL_SPEC 2.1): a measurement sub-page; LEARN and the three flags stay, SET is a
@@ -2538,7 +2415,7 @@ class AngleRef:
       w = (bad << 23) | (subst << 22) | (tgt << 10) | used
       if self.v53e() & C.EN_T:      # rc4 item I: bit 20 AUTH_HELD (reserved 0 before)
         w |= (self.st("v53f") & C.V53F_AUTH_HELD) << 14
-        if C.REV6 and self.st("warn") < 0:      # V6: the warning, bit 21
+        if self.st("warn") < 0:      # V6: the warning, bit 21
           w |= 1 << 21
       p = bytes([w >> 16, (w >> 8) & 0xFF, w & 0xFF])
     else:
@@ -2712,11 +2589,9 @@ class AngleRef:
     if self.st("gh") < C.Q16 or self.st("law_latched"):      # the override law acts: V5.3's ceiling until the wheel is back (taper_v6)
       self.set("rl_hi", -1)
     self.set("v6f", (self.st("v6f") & ~C.V6F_RAISED) | r)
-    if not C.v6_step(7):
-      self.envelope(min(mul(self.cal.u16("clamp_row", v_raw), C.A_PER_TGT), self.cal.s32("cap_a")))
     return dlim, stock_binds
 
-  clamp_word = C.R1T_ORG if C.REV6 else 0               # the flash word 0x4E114 as this image holds it (a test may damage it)
+  clamp_word = C.R1T_ORG               # the flash word 0x4E114 as this image holds it (a test may damage it)
 
   def g_ok_v6(self):
     """V6-C2 as D08a rules it: g_ok, then rel_x = 0 at slot 0, else 3 once |slot_consumed| x G > 1728 << 10 (unshifted); it stays 3 until the slot is 0.
@@ -2976,18 +2851,15 @@ def decode_slow(b):
   if page == C.PAGE_IDENT:
     d.update(build=b[4], cal_id=(b[5] << 8) | b[6])
   elif page == C.PAGE_LAW:
-    if C.REV27_LAW:
-      d.update(auth=b[4], law_latched=b[5] >> 7, seeds=b[5] & 0x7F,     # 2.8 round 3: bits 6:0 SEEDS (was YIELD, 0)
-               driver_counts=struct.unpack(">b", b[6:7])[0])
-    else:
-      d.update(auth=b[4], law_latched=b[5] >> 7, gl=b[5] & 0x7F, driver_counts=struct.unpack(">b", b[6:7])[0])
+    d.update(auth=b[4], law_latched=b[5] >> 7, seeds=b[5] & 0x7F,     # 2.8 round 3: bits 6:0 SEEDS (was YIELD, 0)
+             driver_counts=struct.unpack(">b", b[6:7])[0])
   elif page == C.PAGE_LOOP:
     w = (b[4] << 16) | (b[5] << 8) | b[6]
     d.update(i_units=s12(w >> 12), d_pre=s12(w & 0xFFF))
   elif page == C.PAGE_MOTOR:
     d.update(motor_cmd=struct.unpack(">h", b[4:6])[0], shaper_clamp=b[6] & 1, hands=(b[6] >> 1) & 3,
              drv_oppose=(b[6] >> 3) & 1, assist=(b[6] >> 6) & 1)   # 2.8 round 3: bit 4 (DRV_SIGN) dropped
-  elif page == C.PAGE_TRIM and C.trim_on():
+  elif page == C.PAGE_TRIM:
     d.update(trim=struct.unpack(">h", b[4:6])[0], learn=b[6] & 1)     # revision 3.2 P1: 1/4096 deg
   elif page == C.PAGE_TBAR:
     d.update(tbar=struct.unpack(">h", b[4:6])[0], seed_count=b[6])
