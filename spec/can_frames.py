@@ -5,7 +5,7 @@ This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
 The three CAN messages of the angle interface, as bytes: 0x243 in (commands), 0x219 and 0x6B3 out (reports). The
-folder protocol/ describes every field.
+page docs/protocol.md describes every field.
 """
 import struct
 

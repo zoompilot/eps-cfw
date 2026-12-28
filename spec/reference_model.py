@@ -1113,7 +1113,8 @@ class AngleRef:
 
   def scrub6(self):
     """Check one word of the raised limit's block per call. Its values have their ranges, and the sum over the block
-    finds the rest, such as ceil_floor and rl6, which no code reads. A bad word takes the raise away, nothing more."""
+    finds the rest, such as ceil_floor and rl6, which no code reads. A bad word takes the raise away,
+    and with it the two runaway checks and the warning. Steering goes on at stock's limit."""
     ix = self.st("c6_ix")
     ok, acc = ix < C.CAL6_WORDS, 0
     if ok:

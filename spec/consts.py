@@ -332,7 +332,7 @@ ID_TGT_CLAMP = 16           # the target was cut to the clamp row
 ID_BYTE1_MASK = 0x1F
 ID_SHAPER_CLAMP = 32        # the reference is slowing down for the edge of the clamp
 
-# 0x6B3 byte 1, bits 7:5: what bytes 4 to 6 carry. protocol/ describes every page.
+# 0x6B3 byte 1, bits 7:5: what bytes 4 to 6 carry. docs/protocol.md describes every page.
 PAGE_IDENT, PAGE_LAW, PAGE_LOOP, PAGE_MOTOR, PAGE_TRIM, PAGE_SPEED, PAGE_LIMIT = 0, 1, 2, 3, 4, 5, 6
 PAGE_CYCLE = (PAGE_LOOP, PAGE_MOTOR, PAGE_LAW, PAGE_TRIM, PAGE_MOTOR, PAGE_LAW, PAGE_SPEED, PAGE_IDENT)
 # Page TRIM runs through eight sub-pages (tele_ix). Two of them go out as page LIMIT, one carries the pass timer, the
