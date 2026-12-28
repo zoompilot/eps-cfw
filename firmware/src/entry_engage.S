@@ -4,15 +4,15 @@
  * This file is part of zoompilot and is licensed under the MIT License.
  * See the LICENSE.md file in the root directory for more details.
  *
- * WP6 revision 2.5: the engage-seed routine's entry (spec engage_seed.py). Entered by `jsr/n @r11` at 0x48B3A (no
- * delay slot; literal 0x48C00 repointed here) with PR = 0x48B3C and GBR = 0xFFF85008, in place of the stock call of
- * 0x4B734. Saves PR, MACH, MACL and r11, calls 0x4B734 first exactly as stock did: jsr @r11 with r11 = 0x4B734,
- * so 0x4B734 sees every register the stock call site leaves (r11 = 0x4B734, as stock), apart from r15 lower by 16;
- * r11 is restored after it (it held this entry's address). Then calls
- * seed_tick(r14) with the speed word, restores, and returns to 0x48B3C. r8-r15 and GBR: 0x4B734 preserves r8-r14 and
- * GBR [read, spec]; seed_tick is a GCC callee (preserves r8-r14 and r15, never writes GBR, checked by
- * review/disasm). r0-r7 and T are free here (spec contract). Stack here: 16 bytes during the 0x4B734 call, 12 during
- * seed_tick's. Section .text.entry.seed at its entry address (gen/entries.py).
+ * The entry from stock into seed_tick() of engage_seed.c, at 0x4BB40 (region 1, see cave.h).
+ *
+ * Stock runs `jsr/n @r11` at 0x48B3A to call its function 0x4B734, with the address loaded from the literal at 0x48C00.
+ * That literal names this code instead. It first calls 0x4B734 as stock would have done, with every register as stock
+ * left it (r11 = 0x4B734; only r15 is 16 lower). Then it calls seed_tick(r14), where r14 is the speed word that stock's
+ * state machine gets next, and returns to 0x48B3C. GBR is 0xFFF85008.
+ *
+ * Saved here: PR, MACH, MACL and r11. 0x4B734 and GCC's code keep r8-r14 and GBR. r0-r7 and T are free at this place in
+ * stock. Uses 16 bytes of stack during the first call and 12 during the second.
  */
 #include "gen_consts.h"
 	.section .text.entry.seed,"ax",@progbits
@@ -24,7 +24,7 @@ seed_entry:
 	sts.l	macl, @-r15
 	mov.l	r11, @-r15
 	mov.l	.Lstock, r11
-	jsr	@r11		/* 0x4B734, su qualification: no arguments, result unused */
+	jsr	@r11		/* 0x4B734: no arguments, its result is not used */
 	nop
 	mov.l	@r15+, r11
 	mov.l	.Lseed, r1

@@ -4,13 +4,15 @@
  * This file is part of zoompilot and is licensed under the MIT License.
  * See the LICENSE.md file in the root directory for more details.
  *
- * WP6 trampoline: WP1's full shape (toolchain/cave/tramp_full.S), unchanged except that the two addresses come from
- * the generated header. Entered by `jsr @r3` at 0x49044 (hook literal 0x490CC repointed here) with PR = 0x49048 and
- * GBR = 0xFFF85008. Saves PR, MACH, MACL (stock is Renesas-ABI with MACL callee-saved; GCC treats MAC as
- * call-clobbered), calls angle_tick() (a GCC callee: preserves r8-r14 and r15, never writes GBR), restores, and
- * tail-jumps to lkas_output with r3 = 0x4A43A as stock leaves it. r0-r7 and T are free to clobber at this site.
- * Revision 3.2: also saves r13, sets it to STATE_BASE for the cave (cave.h st_base) and restores it.
- * Stack use here: 16 bytes (3.1: 12). Section .text.entry.main, placed at its entry address by gen_entries.ld (gen/entries.py).
+ * The entry from stock into angle_tick(), at 0x4BB00 (region 1, see cave.h).
+ *
+ * Stock runs `jsr @r3` at 0x49044 to call lkas_output (0x4A43A), with the address loaded from the literal at 0x490CC.
+ * That literal names this code instead. It calls angle_tick() and then jumps to lkas_output with r3 = 0x4A43A, as if
+ * stock had called it directly. PR is 0x49048 and GBR 0xFFF85008 on arrival; both are the same at the jump.
+ *
+ * Saved here: PR, MACH and MACL (stock's compiler expects a called function to keep MACL, GCC does not keep it), and
+ * r13, which holds STATE_BASE in our code. GCC's code keeps r8-r12, r14 and r15 and never writes GBR. r0-r7 and T are
+ * free at this place in stock. Uses 16 bytes of stack.
  */
 #include "gen_consts.h"
 	.section .text.entry.main,"ax",@progbits
@@ -20,7 +22,7 @@ cave_entry:
 	sts.l	pr, @-r15
 	sts.l	mach, @-r15
 	sts.l	macl, @-r15
-	mov.l	r13, @-r15	/* revision 3.2: r13 holds the state block's base inside the cave (cave.h st_base) */
+	mov.l	r13, @-r15
 	mov.l	.Lst, r13
 	mov.l	.Ltick, r1
 	jsr	@r1

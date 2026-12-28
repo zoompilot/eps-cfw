@@ -4,18 +4,24 @@
  * This file is part of zoompilot and is licensed under the MIT License.
  * See the LICENSE.md file in the root directory for more details.
  *
- * WP6 revision 2.5: the engage-seed routine, the second entry (spec eps_angle/spec25/engage_seed.py, class
- * EngageSeed). Called from entry_engage.S after the stock 0x4B734, with the speed word r14 as the argument, on every
- * lkas_step pass, before the stock state machine. One call of seed_tick() is one EngageSeed.tick(r14).
+ * Lets stock engage lane keeping sooner after a stop. Region 1 (cave.h); implements spec/engage_seed.py.
  *
- * Shares nothing writable with the main cave (controller.c): reads the main block's magic and permit pair, the stock words
- * of SEED_SNAPSHOT and the flash pair seed_n / seed_n_cmp; writes its own block (0xFFF85F00, 0x40 bytes) and, only
- * when every condition of decide() holds, the stock engage counter 0xFFF85C6E := 750 - seed_n. Nothing else.
- * Every stock and main-block word is read once, at entry, into struct seed_in (the spec's snapshot()).
+ * Stock's LKAS state machine waits in state 3 until its counter 0xFFF85C6E has reached 750 passes before it lets lane
+ * keeping engage. When the car has stopped with lane keeping on and moves off again, this file sets that counter once
+ * to 750 - seed_n, so that only seed_n passes are left. It does so only if every condition in seed_decide() holds.
+ * Stock checks its own conditions right after that on the same pass, and sets the counter back to 0 if one of them
+ * fails.
+ *
+ * seed_tick() runs on every pass of the state machine, just before it. entry_engage.S calls it, with the speed word
+ * that the state machine is about to get.
+ *
+ * It writes its own block (0xFFF85F00, 0x40 bytes) and stock's counter. Of the main state block it reads the magic and
+ * the permit that write_permit() leaves there; ST is not available here (cave.h). Every other input is read once, at
+ * entry, into struct seed_in.
  */
 #include "cave.h"
 
-/* One field pair of the block: value at SEED_BASE + off, its one's complement at + 2 (spec put / get). */
+/* A field of the block at SEED_BASE + off, followed by its complement. */
 #define SEED_V(off)  RAM_U16(SEED_BASE + (off))
 #define SEED_C(off)  RAM_U16(SEED_BASE + (off) + 2)
 
@@ -24,15 +30,12 @@ NOINLINE void seed_put(int32_t off, int32_t v) {
   SEED_C(off) = (uint16_t)~(uint16_t)v;
 }
 
-/* EngageSeed.tick: snapshot, then the routine. r14 is the speed word as the s16 the state machine stores (mov.w at
- * 0x4A880); the spec asserts it is an s16. */
 NOINLINE void seed_tick(int32_t r14) {
   struct seed_in in;
   seed_snapshot(&in);
   seed_body(&in, (int16_t)r14);
 }
 
-/* EngageSeed.snapshot (SEED_SNAPSHOT order; asserted in gen_snapshot.h). */
 NOINLINE void seed_snapshot(struct seed_in *in) {
   in->lk_state = RAM_U8(LK_STATE);
   in->f211_0 = RAM_U8(F211_0);
@@ -52,7 +55,7 @@ NOINLINE void seed_snapshot(struct seed_in *in) {
   in->permit_cmp = RAM_U16(STATE_BASE + offsetof(struct cave_state, permit_cmp));
 }
 
-/* EngageSeed.block_ok: magic, and every field pair intact. */
+/* Is the magic there and does every field match its complement? */
 NOINLINE int32_t seed_block_ok(void) {
   if (RAM_U32(SEED_BASE + SEED_F_MAGIC) != SEED_MAGIC) return 0;
   static const uint8_t offs[] = {SEED_F_STOP, SEED_F_GOOD, SEED_F_AGE, SEED_F_LAST_CTR, SEED_F_C50, SEED_F_COUNT};
@@ -61,7 +64,7 @@ NOINLINE int32_t seed_block_ok(void) {
   return 1;
 }
 
-/* EngageSeed.init_block: zero the block, magic, then every field to its INIT value (spec INIT order). */
+/* Start the block again: no stop seen, no good frames. */
 NOINLINE void seed_init_block(void) {
   volatile uint32_t *w = (volatile uint32_t *)SEED_BASE;
   for (int32_t i = 0; i < SEED_SIZE / 4; i++) w[i] = 0;
@@ -74,15 +77,15 @@ NOINLINE void seed_init_block(void) {
   seed_put(SEED_F_COUNT, 0);
 }
 
-/* EngageSeed._tick. */
 NOINLINE void seed_body(const struct seed_in *in, int32_t speed) {
-  /* (0) own block: any doubt re-initialises it, and nothing is decided on that call */
+  /* a damaged or new block: start it again and decide nothing on this call */
   if (!seed_block_ok()) {
     seed_init_block();
     seed_put(SEED_F_C50, in->tick_c50);
     return;
   }
-  /* (1) call continuity: TICK_C50 must be the previous value - 1 (mod 50), else the frame history is dropped */
+  /* did this call follow the last one directly? stock's 200 ms countdown must have gone down by one; if not, forget the
+   * frames seen so far */
   int32_t c50 = in->tick_c50;
   int32_t p_c50 = SEED_V(SEED_F_C50);
   int32_t want = p_c50 == 0 ? TICK_C50_PERIOD - 1 : p_c50 - 1;
@@ -91,15 +94,15 @@ NOINLINE void seed_body(const struct seed_in *in, int32_t speed) {
     seed_put(SEED_F_AGE, SEED_CNT_MAX);
   }
   seed_put(SEED_F_C50, c50);
-  /* (2) frame history: good angle frames in a row, and calls since the last one */
+  /* good: valid angle frames in a row; age: calls since the last one */
   int32_t good = SEED_V(SEED_F_GOOD), age = SEED_V(SEED_F_AGE);
   if (in->p_rx & P_RX_NEW) {
     int32_t ok = (in->p_err & (P_ERR_CHECKSUM | P_ERR_CTR_REPEAT)) == 0 && in->p_ctr != SEED_V(SEED_F_LAST_CTR);
     if (ok) seed_put(SEED_F_LAST_CTR, in->p_ctr);
     int32_t p8 = in->p_p8;
     int32_t mode = (p8 >> 6) & 3;
-    int32_t angle = ok && in->p_req == REQ_ZERO && (p8 >> 8) == MARKER && (mode == MODE_STANDBY || mode == MODE_DRIVE) &&
-                    ((p8 >> 2) & 0xF) == 0 && in->p_pc == 0;
+    int32_t angle = ok && in->p_req == REQ_ZERO && (p8 >> 8) == MARKER &&
+                    (mode == MODE_STANDBY || mode == MODE_DRIVE) && ((p8 >> 2) & 0xF) == 0 && in->p_pc == 0;
     if (angle) {
       good = imin(good + 1, SEED_CNT_MAX);
       age = 0;
@@ -112,16 +115,16 @@ NOINLINE void seed_body(const struct seed_in *in, int32_t speed) {
   }
   seed_put(SEED_F_GOOD, good);
   seed_put(SEED_F_AGE, age);
-  /* (3) the stop latch: set on a call that sees state 6 with speed < 1, cleared by state 6 with speed >= 1 */
+  /* remember a stop with lane keeping on: state 6 below DROP_SPEED sets it, state 6 at or above clears it */
   int32_t state = in->lk_state;
   if (state == 6) seed_put(SEED_F_STOP, speed < DROP_SPEED ? 1 : 0);
   if (!seed_decide(in, state, speed, good, age)) return;
   int32_t val = DEB_LIMIT - (int32_t)CAL_U16(CAL_seed_n);
-  RAM_U16(DEB_CTR) = (uint16_t)val;                       /* the one allowed stock write */
+  RAM_U16(DEB_CTR) = (uint16_t)val;                       /* the only write to stock's RAM */
   seed_put(SEED_F_COUNT, (SEED_V(SEED_F_COUNT) + 1) & 0xFFFF);
 }
 
-/* EngageSeed.decide: 1 = "seed", every condition holds on this call. */
+/* May the counter be set on this call? 1 only if every condition holds. */
 NOINLINE int32_t seed_decide(const struct seed_in *in, int32_t state, int32_t speed, int32_t good, int32_t age) {
   if (in->main_magic != STATE_MAGIC) return 0;
   if (in->permit != SEED_PERMIT_YES || in->permit_cmp != (uint16_t)~(uint16_t)SEED_PERMIT_YES) return 0;

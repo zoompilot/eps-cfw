@@ -4,8 +4,45 @@
  * This file is part of zoompilot and is licensed under the MIT License.
  * See the LICENSE.md file in the root directory for more details.
  *
- * WP6: KSD5 angle cave, spec revision 2.4 (eps_angle/spec24/reference_model.py). Declarations shared by arith.c and
- * controller.c. Every function named after a spec method implements exactly that method; see review/ for the mapping.
+ * What all of the firmware's C files share, and the rules they follow. Read this first.
+ *
+ * What it is. The EPS keeps its stock firmware. Our code is linked into stretches of flash that stock leaves erased
+ * (0xFF); such a stretch is called a cave. Two words of stock's flash that hold the address of a function are changed
+ * to name ours instead: 0x490CC, used on every 4 ms tick on which stock's LKAS output runs (entry_main.S), and 0x48C00,
+ * used on every pass of stock's LKAS state machine (entry_engage.S). The image builder in builder/ writes both words.
+ *
+ * Where it sits. There are four regions. Bytes that are free at the edges of a stretch stay 0xFF.
+ *   region 1  0x4BB00..0x4EFFB  controller.c, arith.c, engage_seed.c, entry_main.S, entry_engage.S, and at its end
+ *                               ("the tail", 0x4EF50) stage_clamp_v6. The main calibration follows at 0x4F00C.
+ *   region 2  0x5B1DC..0x5BFE3  safety_checks.c. The enable block (CAL53_ADDR) follows at 0x5BFE4.
+ *   region 3  0x574B0..0x57B9F  raised_torque.c. The raised-torque block (CAL6_ADDR) follows at 0x57BA0.
+ *   region 4  0x479F0..0x47FFF  the functions of safety_checks.c that are marked R4.
+ *
+ * How the regions reach each other. Region 1 is the code of an earlier version, and build.sh refuses any other bytes. A
+ * function in it that has to behave differently is not edited but replaced. The compiler calls a function through a
+ * 32-bit word behind the calling function that holds the target's address (a "literal"). The build changes such a word
+ * to the address of the replacement in region 2, 3 or 4. So where stage_loop in controller.c says interp(...),
+ * interp_v53 runs. Replacements have the name of the original and end in _v53 or _v6; there are two with other names,
+ * sec_check for stage_authority and mul_shr14_env for mul_shr14. consts.R2_LITERALS lists the 24 words, and the table
+ * at the top of controller.c shows them in call order. Regions 2, 3 and 4 call region 1 and each other directly.
+ *
+ * Rules for the code.
+ *   - No .data and no .bss. There is no start-up code that could fill them. The state is struct cave_state at the fixed
+ *     address STATE_BASE, always reached through ST.
+ *   - The calibration is read from flash at every use and never copied to RAM.
+ *   - No division, no floating point and no libgcc helpers; build.sh refuses them. udiv24 divides by shift and
+ *     subtract.
+ *   - One C function per method of the model in spec/reference_model.py, with the same name.
+ *   - No constant is typed by hand: gen_consts.h is generated from spec/consts.py by gen/gen_consts.py.
+ *
+ * Units.
+ *   tick   one call, 4 ms
+ *   A      angle, 1/160 deg. The motor position counts 1/16 deg (A_PER_M16), openpilot's frame 0.1 deg (A_PER_TGT).
+ *   v_raw  speed, 0.5 km/h
+ *   u      output unit of torque: what the demand d is in. The slot value is -d x 1024 / G, G = stock's gain word.
+ *   T      the torque of the driver's hands (DRIVER_T), 256 counts per Nm
+ *   _q8, _q16   fixed point with 8 or 16 fraction bits; Q16 is 1.0
+ * Our angles and torques have openpilot's sign, which is the opposite of stock's for the slot, the motor and T.
  */
 #ifndef CAVE_H
 #define CAVE_H
@@ -16,15 +53,12 @@
 
 #define NOINLINE __attribute__((noinline))
 
-/* ---- memory access ------------------------------------------------------------------------------------------------
- * Stock RAM and the state block are accessed through volatile pointers to fixed addresses (no .data/.bss exists).
- * The calibration is read from flash at CAL_ADDR on every use (spec: "from flash on every use, never copied"). */
-/* Revision 3.2 (code space for P1): the state block's base lives in r13 for the whole cave, a GCC global register
- * variable declared at the end of this header (every cave file includes it, so no cave function allocates, saves or
- * writes r13). The main entry stub (entry_main.S) saves stock's r13, sets it to STATE_BASE and restores it on exit; the seed
- * entry neither sets nor reads it (seed.c never uses ST; the builder's walk of the seed entry would find any such access
- * unresolved). Stock functions the cave calls (can_transmit) preserve r8-r14 (SH ABI), as the cave already relied on.
- * Saves the 115 state-base loads (about 450 bytes) of 3.1's build. */
+/* ---- memory access --------------------------------------------------------------------------------------------------
+ * Stock's RAM, the state block and the calibration are read and written through volatile pointers to fixed addresses.
+ *
+ * ST, the base of the state block, is in register r13 in all of our code (the declaration at the end of this file).
+ * entry_main.S saves stock's r13, sets it and puts it back. entry_engage.S does not set it, so engage_seed.c must not
+ * use ST. Stock functions that we call keep r13. This saves loading the address at every access. */
 #define ST            st_base
 #define RAM_U8(a)     (*(volatile uint8_t *)(a))
 #define RAM_U16(a)    (*(volatile uint16_t *)(a))
@@ -36,30 +70,29 @@
 #define CAL_U16I(off, i)   (*(const volatile uint16_t *)(CAL_ADDR + (off) + 2u * (uint32_t)(i)))
 #define CAL_U16(off)       CAL_U16I(off, 0)
 
-/* Revision 2.4 D: every write of slot_consumed also writes its one's complement to slot_cmp (spec AngleRef.set). */
+/* slot_consumed, the slot value that stock took over, is stored with its complement so that damage shows. */
 #define SET_SLOT_CONSUMED(v) do { int16_t s_c_ = (int16_t)(v); ST->slot_consumed = s_c_; \
                                   ST->slot_cmp = (uint16_t)~(uint16_t)s_c_; } while (0)
-/* Revision 2.6.4 (P2): so does every write of the slew monitor's word (spec AngleRef.set "mon_slot"). */
+/* So is the slew monitor's own copy of the slot. */
 #define SET_MON(v) do { int16_t m_s_ = (int16_t)(v); ST->mon_slot = m_s_; \
                         ST->mon_cmp = (uint16_t)~(uint16_t)m_s_; } while (0)
 
-/* Revision 2.5: one row of consts.fw_range_table() (generated, gen_consts.range_table), 12 bytes. */
+/* One row of the calibration's range table (consts.fw_range_table()): the allowed range of n words. */
 struct cal_row {
   int32_t lo;
-  uint32_t span;         /* hi - lo (fixed kinds; 0 for the d_max kinds) */
+  uint32_t span;         /* highest - lowest value; 0 for the kinds that go up to d_max */
   uint16_t offk;         /* byte offset of the row's first word (bits 12-0) | kind << 13 */
   uint8_t n;             /* words */
-  uint8_t first;         /* index of the first word in the rotation (Cal.range_words) */
+  uint8_t first;         /* index of the first word in the rotating check */
 };
 #define ROW_OFF(r)   ((r)->offk & 0x1FFFu)
 #define ROW_KINDOF(r) ((r)->offk >> 13)   /* ROW_S32, ROW_DMAX (lo..d_max), ROW_DMAX16 (lo..d_max << 16), ROW_U16 */
 _Static_assert(sizeof(struct cal_row) == 12, "cal_row");
 
-/* ---- one tick's stock inputs ----------------------------------------------------------------------------------------
- * Every stock RAM location the spec reads is read exactly once, at cave entry, in snapshot() (controller.c). The spec
- * assumes stock RAM does not change during a cave call; reading once makes the C independent of any interrupt that
- * might update a sensor word mid-tick, and every stage sees one consistent set. The cave writes SLOT and the fade
- * pair but never reads them back after entry, so a snapshot is exactly the spec's semantics. */
+/* ---- one tick's inputs ----------------------------------------------------------------------------------------------
+ * Every stock RAM word that region 1 uses is read once, at the start of the tick, by snapshot() in controller.c. An
+ * interrupt that updates a sensor word in the middle of a tick then changes nothing, and all stages see the same
+ * values. We write SLOT and the fade words, but never read them back from here. */
 struct tick_in {
   uint8_t p_rx, p_err, p_ctr, p_pc;            /* P+0x14, P+0x12, P+0, P+0xC */
   uint16_t p_req, p_p8, p_pa;                  /* P+2, P+8, P+0xA */
@@ -67,25 +100,24 @@ struct tick_in {
   uint16_t fault_word, abs_ok_w;
   uint8_t abs_ok_b, abs_bad_b, fade_state, buzz;
   int16_t speed, m_rel, m_abs, sas, motor_w, driver_t, g, slot_entry, stock_lim, motor_cmd;
-  int16_t speed_target;                        /* revision 2.2: 0xFFF8A13A, the speed slew target (page SPEED) */
-  uint8_t speed_bad;                           /* revision 2.2: 0xFFF8A168, speed not trusted (reason 11) */
-  uint16_t tick_t0, tick_c50;                  /* revision 2.4: 0xFFF8B110 TCNT_1 at tick start, 0xFFF8B112 200 ms countdown */
-  int16_t fade_gain;                           /* revision 2.4: 0xFFF85056 as stock left it (fade witness, fade_entry) */
-  uint32_t crc_b;                              /* revision 2.4: 0xFFF84DA4 background CRC block B pointer */
-  uint32_t seed_magic;                         /* revision 2.5: 0xFFF85F00, the seed routine's magic (telemetry only) */
-  uint16_t seed_count, seed_count_cmp;         /* revision 2.5: its count pair (page TBAR byte 6) */
-  uint16_t stock_ovr;                          /* revision 2.7 round 4: 0xFFF85C76, stock's override-exit counter */
-  /* per-tick values the spec keeps in Python attributes (self._dlim, self._stock_binds, self._lim, self._auth_binds,
-   * self._dt) */
-  int32_t v_raw;                               /* sat(SPEED, 0, SPEED_MAX_RAW) */
-  int32_t dlim;                                /* d_limit()[0] */
-  int32_t lim;                                 /* stage_clamp's lim (A) */
-  int32_t dt;                                  /* revision 2.4: stage_ticks' dt, TCNT_1 counts since the previous call */
-  uint8_t stock_binds;                         /* d_limit()[1], cleared when the authority table binds (rev 2.3) */
-  uint8_t auth_binds;                          /* revision 2.3 P1: A(v) < min(d_max, stock limit) */
-  int16_t ff;                                  /* revision 2.8: stage_ff's result this tick (spec self._ffo); 3.1: after the dlim clamp */
+  int16_t speed_target;                        /* 0xFFF8A13A: the speed that stock's speed word moves to */
+  uint8_t speed_bad;                           /* 0xFFF8A168: stock does not trust the speed */
+  uint16_t tick_t0, tick_c50;                  /* 0xFFF8B110: TCNT_1 at tick start; 0xFFF8B112: 200 ms countdown */
+  int16_t fade_gain;                           /* 0xFFF85056: stock's fade gain as stock left it */
+  uint32_t crc_b;                              /* 0xFFF84DA4: where stock's background CRC of block B is */
+  uint32_t seed_magic;                         /* 0xFFF85F00: the magic of engage_seed.c's block (telemetry only) */
+  uint16_t seed_count, seed_count_cmp;         /* and its count with complement (telemetry only) */
+  uint16_t stock_ovr;                          /* 0xFFF85C76: stock's counter of ticks in which the driver overrides */
+  /* Values that the stages compute on this tick and pass on. */
+  int32_t v_raw;                               /* SPEED limited to 0..SPEED_MAX_RAW */
+  int32_t dlim;                                /* torque limit, u */
+  int32_t lim;                                 /* limit of the target angle, A */
+  int32_t dt;                                  /* TCNT_1 counts since the previous call */
+  uint8_t stock_binds;                         /* stock's own limit word is the one that limits dlim */
+  uint8_t auth_binds;                          /* unused, always 0 */
+  int16_t ff;                                  /* the feed-forward, u, limited to dlim */
 };
-/* layout pinned for the emulator harness (emu/cavemu.py TICK_IN), which also checks it against snapshot() */
+/* emulator/cavemu.py builds this struct by hand (its TICK_IN), so the layout is fixed here. */
 _Static_assert(offsetof(struct tick_in, p_req) == 4 && offsetof(struct tick_in, lk_state) == 10 &&
                offsetof(struct tick_in, fault_word) == 14 && offsetof(struct tick_in, abs_ok_b) == 18 &&
                offsetof(struct tick_in, speed) == 22 && offsetof(struct tick_in, motor_cmd) == 40 &&
@@ -97,25 +129,24 @@ _Static_assert(offsetof(struct tick_in, p_req) == 4 && offsetof(struct tick_in, 
                offsetof(struct tick_in, stock_ovr) == 64 &&
                offsetof(struct tick_in, v_raw) == 68 && offsetof(struct tick_in, dlim) == 72 &&
                offsetof(struct tick_in, lim) == 76 && offsetof(struct tick_in, dt) == 80 &&
-               offsetof(struct tick_in, stock_binds) == 84 && offsetof(struct tick_in, auth_binds) == 85 && offsetof(struct tick_in, ff) == 86 &&
-               sizeof(struct tick_in) == 88, "tick_in layout");
+               offsetof(struct tick_in, stock_binds) == 84 && offsetof(struct tick_in, auth_binds) == 85 &&
+               offsetof(struct tick_in, ff) == 86 && sizeof(struct tick_in) == 88, "tick_in layout");
 
-/* ---- revision 2.5: the seed routine's inputs (spec engage_seed.SEED_SNAPSHOT, read once at entry) ------------------- */
+/* ---- the inputs of engage_seed.c, read once at its entry --------------------------------------------------------- */
 struct seed_in {
-  uint8_t lk_state, f211_0, f211_1, f211_2, speed_bad;   /* 0xFFF85C20, the three 0x211 bytes, 0xFFF8A168 */
-  uint16_t deb_ctr;                                     /* 0xFFF85C6E */
+  uint8_t lk_state, f211_0, f211_1, f211_2, speed_bad;   /* LKAS state; three bytes of CAN 0x211; as above */
+  uint16_t deb_ctr;                                     /* 0xFFF85C6E: stock's engage counter */
   uint8_t p_rx, p_err, p_ctr, p_pc;
   uint16_t p_req, p_p8;
   uint16_t tick_c50;
-  uint32_t main_magic;                                  /* the main block's magic and permit pair (read only) */
+  uint32_t main_magic;                                  /* the main state block's magic and permit (read only) */
   uint16_t permit, permit_cmp;
 };
 _Static_assert(sizeof(struct seed_in) == 28, "seed_in layout");
-/* revision 2.1 and later: struct tick_in is the spec's SNAPSHOT field for field, and (2.5) struct seed_in is
- * engage_seed.SEED_SNAPSHOT (generated asserts; the build fails otherwise) */
+/* Generated asserts: both structs have the fields, order and widths of the model's SNAPSHOT and SEED_SNAPSHOT. */
 #include "gen_snapshot.h"
 
-/* ---- arith.c: the spec's integer helpers, bit-exact ---------------------------------------------------------------- */
+/* ---- arith.c ----------------------------------------------------------------------------------------------------- */
 int32_t rtz(int32_t x, int32_t n);
 int32_t mul_shr0(int32_t a, int32_t b);
 int32_t mul_shr8(int32_t a, int32_t b);
@@ -128,17 +159,16 @@ static inline int32_t imin(int32_t a, int32_t b) { return a < b ? a : b; }
 static inline int32_t imax(int32_t a, int32_t b) { return a > b ? a : b; }
 int32_t recip24(int32_t g);
 uint32_t udiv24(uint32_t n, uint32_t d);
-int32_t rate_limit(int32_t s_req, int32_t s_prev, int32_t rl);
 uint32_t tx_checksum(uint32_t addr, const volatile uint8_t *b);
 
-/* ---- controller.c ---------------------------------------------------------------------------------------------------------- */
+/* ---- controller.c ------------------------------------------------------------------------------------------------ */
 void angle_tick(void);
 void snapshot(struct tick_in *in);
 void fw_tick(struct tick_in *in);
 int32_t fw_tick_body(struct tick_in *in);
 void write_permit(int32_t fault_seen);
 void tx_send(void);
-/* seed.c (revision 2.5) */
+/* ---- engage_seed.c ----------------------------------------------------------------------------------------------- */
 void seed_tick(int32_t r14);
 void seed_snapshot(struct seed_in *in);
 void seed_put(int32_t off, int32_t v);
@@ -146,6 +176,7 @@ int32_t seed_block_ok(void);
 void seed_init_block(void);
 void seed_body(const struct seed_in *in, int32_t speed);
 int32_t seed_decide(const struct seed_in *in, int32_t state, int32_t speed, int32_t good, int32_t age);
+/* ---- controller.c again ------------------------------------------------------------------------------------------ */
 int32_t path_next_tick(const struct tick_in *in);
 int32_t stock_inhibit(const struct tick_in *in);
 void disarm(void);
@@ -204,6 +235,6 @@ int32_t armed_bit(void);
 void frame_fast(const struct tick_in *in, int32_t ctr);
 void frame_slow(const struct tick_in *in, int32_t ctr, int32_t page);
 
-register volatile struct cave_state *st_base __asm__("r13");   /* revision 3.2: STATE_BASE, set by entry_main.S */
+register volatile struct cave_state *st_base __asm__("r13");   /* STATE_BASE, set by entry_main.S */
 
 #endif
