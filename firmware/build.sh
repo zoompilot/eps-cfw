@@ -6,7 +6,7 @@
 #
 # Compiles the firmware, links it into its four regions of flash (src/cave.h) and checks the result.
 #
-#   firmware/build.sh cave [OUTDIR]        OUTDIR: default firmware/out/cave. It is emptied first.
+#   firmware/build.sh cave [OUTDIR]        OUTDIR: default firmware/out/cave. An earlier build there is replaced.
 #
 # Needs SH_TC (the sh-elf GCC 15.2 toolchain) and EPS_STOCK_IMAGE (your backup of the stock flash); see README.md.
 # The exit code is 0 only if every check in checks/build_checks.py passed.
@@ -28,6 +28,10 @@ export EPS_SPEC_DIR=${EPS_SPEC_DIR:-$HERE/../spec}
 [[ $EPS_SPEC_DIR = /* ]] || EPS_SPEC_DIR=$PWD/$EPS_SPEC_DIR
 P=$SH_TC/bin/sh-elf-
 OUT=${2:-$HERE/out/cave}
+# only empty a folder that an earlier build made
+if [ -d "$OUT" ] && [ ! -f "$OUT/cflags.txt" ] && [ ! -f "$OUT/cave.elf" ] && [ -n "$(find "$OUT" -mindepth 1 -maxdepth 1 | head -n 1)" ]; then
+  echo "$OUT is not empty and not from an earlier build: choose another folder" >&2; exit 2
+fi
 rm -rf "$OUT"; mkdir -p "$OUT/src" "$OUT/rtl"; OUT=$(cd "$OUT" && pwd)
 S=$OUT/src
 

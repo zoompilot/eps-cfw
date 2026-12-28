@@ -45,7 +45,7 @@ Some checks compare the build with fixed values, so that nothing changes without
 
 | What is fixed | Where | You meet it when |
 |---|---|---|
-| Every byte of region 1 | Two hashes in `firmware/build.sh`, and the same two again in `builder/`. Search for `b83708f0` and `d3fe5842` | You change `controller.c`, `arith.c`, `engage_seed.c` or an entry, or use another compiler |
+| Every byte of region 1 | Two hashes in `firmware/checks/region1_pin.py`, and the same two again in `builder/`. Search for `b83708f0` and `d3fe5842` | You change `controller.c`, `arith.c`, `engage_seed.c` or an entry, or use another compiler |
 | Raised torque, its table, the enabled checks and the main calibration | `builder/limit_tables.py`, and a JSON file in `builder/` with every word of the main calibration | You change a calibration value or `spec/v6_rows.json` |
 | The spec that the C was generated from | The header made by `make cave` | You edit `spec/consts.py` and don't run `make cave` again |
 | One image for each BUILD and CAL_ID | `builder/image_register.jsonl` | You build other code with the same calibration |
@@ -53,10 +53,14 @@ Some checks compare the build with fixed values, so that nothing changes without
 
 New code belongs in region 2, 3 or 4 (`safety_checks.c`, `raised_torque.c`). Nothing there is compared byte for byte,
 but space is short. To replace a function of region 1, add your address to the lists of redirected calls in
-`firmware/cave_regions.py`, `firmware/build.sh` and `spec/consts.py`, which must agree.
+`firmware/cave_regions.py` and `spec/consts.py`, which must agree.
 
-If region 1 itself has to change, both hashes change, in both places. If a function in it moves, the addresses in
-`firmware/cave_regions.py` and `spec/consts.py` have to follow.
+If region 1 itself has to change, both hashes change, in both places. The build refuses and prints the new ones. If a
+function in it moves, these addresses have to follow:
+
+- `CALL_LITERALS` and `R1_CODE_LEN` in `firmware/cave_regions.py`
+- `R2_LITERALS`, `R2_LITERAL_FUNCS`, `R1_CODE_END` and `R1_CAL_ROWS` in `spec/consts.py`
+- the fixed addresses in `firmware/checks/build_checks.py` and `CALL_WORD` in `firmware/checks/hook_gate.py`
 
 For a test build, give the register a file of your own, and leave the one in the repo alone:
 
