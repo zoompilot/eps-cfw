@@ -37,13 +37,10 @@ cave:  ## compile our code (firmware/out/cave)
 	$(call need,compiler)
 	$(ENV) firmware/build.sh cave $(CAVE)
 
-# Needed until the builder has these as its defaults; then remove them.
-IMAGE_ARGS := $(shell grep -q '"--v6"' builder/build_image.py && echo "--v6 --cave-dir $(CAVE) --cal R-S1 --letter D")
-
 image: cave  ## put it into your stock image and compare the result with the published one (out/image)
 	$(call need,image compiler emulator)
 	@mkdir -p $(IMAGE_DIR)
-	$(ENV) python3 builder/build_image.py --test $(IMAGE_ARGS) --out $(IMAGE_DIR) > $(IMAGE_DIR)/log.txt 2>&1 || { tail -n 20 $(IMAGE_DIR)/log.txt; exit 1; }
+	$(ENV) python3 -u builder/build_image.py --test --out $(IMAGE_DIR) > $(IMAGE_DIR)/log.txt 2>&1 || { tail -n 5 $(IMAGE_DIR)/log.txt; exit 1; }
 	@set -- $$(grep '^wrote .* sha256 ' $(IMAGE_DIR)/log.txt); echo "$(IMAGE_DIR)/$$(basename "$$2")" | tee $(IMAGE); \
 	if [ "$$4" = $(PUBLISHED) ]; then echo "sha256 $$4: same as published"; \
 	else echo "sha256 $$4: DIFFERENT from the published $(PUBLISHED)"; echo "Expected if you changed the code. If not, run make setup-check."; fi

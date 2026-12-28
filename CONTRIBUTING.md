@@ -58,7 +58,7 @@ No code changes here, only the calibration and its pins.
 5. **`make test-spec`** passes again.
 6. **Build**, with a register of your own (see [Pins](#pins)): `V6_IMAGE_REGISTER=/tmp/register.jsonl make image`. It
    says that the sha256 is different from the published one, as it should be. If the builder refuses,
-   `out/image/log.txt` has the reason in the line with `REFUSED`, not always at the end.
+   the last line says why, and `out/image/log.txt` has the rest.
 7. **`make test-emulator`** finds no difference.
 8. **`make test-builder`**: only the tests `Gate` in `builder/test_car_gate.py` fail. They try the approval for a car
    with your image, and only the released ones may have it. Leave them as they are.

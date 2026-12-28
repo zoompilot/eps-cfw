@@ -14,6 +14,7 @@ Hz. Mazda's own code still drives the motor. Without angle commands, Mazda's lan
 
 **[How it works, with diagrams](docs/how-it-works.md)**: control loop, torque, your hand, flash map.
 **[What protects the driver](docs/safety.md)**: every check, and what isn't covered.
+**[Glossary](docs/glossary.md)**: assist setting, panda, BUILD, CAL_ID and the rest.
 
 > **Experimental.** A bad flash can leave you without power steering.
 > No warranty, your risk. Not affiliated with Mazda.
