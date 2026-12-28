@@ -48,7 +48,6 @@ You need your stock backup, an sh-elf gcc and [sh2a-eps-emu](https://github.com/
 Copy `env.example.sh` to `env.sh`, fill in the paths, then:
 
 ```
-. ./env.sh
 make setup-check    # is everything there?
 make image
 ```
@@ -68,7 +67,7 @@ on assist setting 5 alone, is the one that has.
 
 ```
 make test-spec      # the control law alone, needs no stock backup
-make test           # everything: builder, flash driver, and the compiled code against the spec, tick by tick
+make test           # everything your inputs allow: builder, flash driver, compiled code against the spec, tick by tick
 ```
 
 ## Where things are

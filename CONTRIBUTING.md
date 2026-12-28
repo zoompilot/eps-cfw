@@ -13,10 +13,10 @@ This is firmware for a car's steering. A small, well explained change is easier 
 
 ## What you can do without a stock backup
 
-The docs, the control law in `spec/`, and its tests. Python 3 with pytest is enough:
+The docs, the control law in `spec/`, and its tests. Python 3 with three packages is enough:
 
 ```
-pip install pytest pytest-xdist
+pip install pytest pytest-xdist numpy
 make test-spec
 ```
 

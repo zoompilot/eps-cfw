@@ -20,7 +20,7 @@ If you only want angle steering in your car, you don't need any of this. zoompil
 | Your stock backup | Building, and every test but the spec's | 393216 bytes, sha256 `a7cb3861...6528c` ([in full](../README.md#which-eps)). Any other image is refused |
 | sh-elf gcc 15.2.0 and binutils 2.45.1 | The firmware | Another version makes other bytes, and the build refuses them |
 | [sh2a-eps-emu](https://github.com/zoompilot/sh2a-eps-emu) at commit `ead92b4` | The builder and the emulator tests | An emulator of the EPS's processor |
-| Python 3 with pytest and pytest-xdist | Tests | The builder and the spec use the standard library only |
+| Python 3 with pytest, pytest-xdist and numpy | Tests | The builder and the spec use the standard library only |
 | RAM and data flash dumps of your EPS, a recorded drive | Starting the whole EPS in the emulator | Optional |
 
 ### The compiler
@@ -54,11 +54,10 @@ git -C sh2a-eps-emu checkout ead92b4
 
 ```
 cp env.example.sh env.sh      # then fill in your paths, git ignores this file
-. ./env.sh
 make setup-check
 ```
 
-`setup-check` says what is missing.
+`setup-check` says what is missing. The make commands read `env.sh` themselves.
 
 | Variable | Points to |
 |---|---|
@@ -101,7 +100,8 @@ repo.
 | `make test-builder` | The builder has to accept the right image and refuse wrong ones | Backup, compiler, emulator |
 | `make test-emulator` | The compiled code against the spec, tick by tick, also with damaged memory and messages | Backup, compiler, emulator |
 | `make test-flash-driver` | The program that writes the flash, in a simulator | Backup |
-| `make test` | All of them | |
+| `make test-boot` | Your image starts in the emulator with the whole EPS, and one with a wrong bit is refused | All of the above, dumps and a recorded drive |
+| `make test` | All that your inputs allow. It says what it skips | |
 | `make check-clean` | No file in the repo has 16 bytes in a row of the stock image | Backup |
 
 ## Patches
@@ -116,6 +116,7 @@ share it, and it carries the sha256 of the stock image and of the result.
 To get an image back from a patch, and to check a patch without writing anything:
 
 ```
+. ./env.sh
 python3 tools/mk_patch.py apply "$EPS_STOCK_IMAGE" PATCH.json OUT.bin
 python3 tools/mk_patch.py check "$EPS_STOCK_IMAGE" PATCH.json
 ```
