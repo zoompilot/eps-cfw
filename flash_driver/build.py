@@ -10,7 +10,7 @@ Build the flash driver and its named variants from flashdrv.s.
   python3 build.py NAME ...   -> only those
 The checksum long at +0x20 is set so that the sum of all big-endian longs of the blob is 0 mod 2^32.
 The listing's disassembly column comes from sh2asm.disasm1 run on the final bytes (not from the source),
-so a reviewer can compare it with the source column and with out/listing.txt.
+so the two columns can be compared line by line. The .lst and .bin files are not kept in git; SHA256SUMS is.
 
 Variants come from build-time defines only (one source, one assembler run each). flashdrv.s uses
 `.if EXPR` / `.elif EXPR` / `.else` / `.endif` (EXPR is a Python expression over the defines); lines that are
@@ -18,10 +18,12 @@ switched off become empty lines, so listing line numbers always match flashdrv.s
 
   flashdrv            production: GUARD=0 DIAG=0
   flashdrv_guard      GUARD=1: init also erases block 0x50000 (validity word 0x5FFFE) and blank-checks it, for a
-                      resume whose marker words read valid over damaged content (the flasher decides; DESIGN.md 12)
+                      flash that was cut off with that word still valid over damaged content (the tester decides). No write
   flashdrv_diag_sK    DIAG=K (1..7): init returns 0 right after init stage K and does nothing else; erase and write
-                      refuse every address (policy window empty: 0x2002, no FCU access). For first contact: the
-                      first variant whose 31 01 0301 gets NRC 0x22 names the failing stage (DESIGN.md 12)
+                      refuse every address (policy window empty: 0x2002, no FCU access). The boot cannot report the
+                      driver's error code, so to find a failing check send them in order: the first variant whose
+                      31 01 03 01 gets NRC 0x22 names the stage
+  flashdrv_diag_pim0K init returns 0 only if the chip's device name is R5F72A0K (7 or 8)
 """
 import hashlib, os, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -37,7 +39,7 @@ DIAG_STAGES = {1: 'self checksum (0x1001)', 2: 'callback pointer (0x1002)', 3: '
                6: 'CMT1 running (0x1006)', 7: 'ROM P/E entry AA01 and exit, no notification (0x3002, 0x3005-0x3008)'}
 VARIANTS = {'flashdrv': dict(GUARD=0, DIAG=0, PIM=0), 'flashdrv_guard': dict(GUARD=1, DIAG=0, PIM=0)}
 VARIANTS.update({f'flashdrv_diag_s{k}': dict(GUARD=0, DIAG=k, PIM=0) for k in DIAG_STAGES})
-# product-MAT variants: stages 1-3, then the device name; 31 01 03 01 positive only if it is R5F72A0<PIM>
+# stages 1-3, then the device name from the product information area
 VARIANTS.update({f'flashdrv_diag_pim0{k}': dict(GUARD=0, DIAG=3, PIM=k) for k in (7, 8)})
 
 

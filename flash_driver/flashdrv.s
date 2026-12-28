@@ -5,7 +5,8 @@
 ;
 ; RAM flash driver for the KJ01 bootloader of the Mazda KSD5 EPS (Renesas SH72A0, SH-2A core).
 ; Loads at 0xFFF80000, max 0x800 bytes. HIS header as checked by the boot at 0x3BF0.
-; Assembled by sh2asm.py (plain SH-2 subset). Design and evidence: DESIGN.md.
+; Assembled by sh2asm.py (plain SH-2 subset). README.md describes the design, the error codes and the open risks.
+; "manual" is the Renesas SH72A0 hardware manual R01UH0164EJ0100; 0x addresses below 0x8000 are the stock boot block.
 ;
 ; Conventions
 ;   * Every entry is called by the boot with r4 = parameter block (0xFFF80D94). The common prologue
@@ -36,7 +37,7 @@ hdr:    .byte   0x01, 0x00, 0x50, 0x22          ; boot checks [0]==01, [2]==50, 
         .else
         .long   0x5A504644                      ; +0x14 'ZPFD' marker: production (not used by the boot)
         .endif
-        .long   0x00010200                      ; +0x18 driver version 1.2 (review L1 L3 M1 M3; manual review G2 G4 G7)
+        .long   0x00010200                      ; +0x18 driver version 1.2
 blob_size_field:
         .long   blob_end - hdr                  ; +0x1C size in bytes
 cksum_field:
@@ -97,9 +98,9 @@ cksum_field:
         .equ    PROG_CAP,   150000
         .equ    NOTIFY_TMO, 12500               ; 10 ms   (manual: tPCAN 120 us at 25 MHz)
         .equ    NOTIFY_CAP, 50000
-        .equ    RESET_HOLD, 250                 ; 200 us  (Mazda kernel holds ~20 us; tRESW = 100 us)
+        .equ    RESET_HOLD, 250                 ; 200 us  (the stock calibration kernel holds ~20 us; tRESW = 100 us)
         .equ    RESET_CAP,  20000
-        .equ    CMT_SPIN,   4000                ; chk_cmt1 polls (L3): CMT1 moves every 0.8 us = 16 CPU clocks at
+        .equ    CMT_SPIN,   4000                ; chk_cmt1 polls: CMT1 moves every 0.8 us = 16 CPU clocks at
                                                 ;   20 MHz, so a running counter is seen within a few polls; 4000
                                                 ;   polls of <= 1.5 us each end in <= 6 ms, far below any watchdog
 
@@ -136,7 +137,7 @@ common:
         or      #0xF0, r0                       ; I3..I0 = 15 (boot already runs masked; defensive)
         ldc     r0, sr
         mov.l   cm_VBR, r3
-        ldc     r3, vbr                         ; RAM vectors for the whole call (manual review G2, p.979)
+        ldc     r3, vbr                         ; RAM vectors for the whole call (see exceptions below)
         mov     r4, r14                         ; r14 = param block for the whole call
         mov     r1, r13                         ; r13 = entry number (fw_note clobbers r0/r1)
         bsr     fw_note                         ; FSTATR1 errors left by anything before this call
@@ -210,7 +211,7 @@ cm_E_POLICY:    .long   E_RANGE_POLICY
 
 ; ---------------------------------------------------------------------------------------------- init
 ; Checks everything the later calls rely on, then proves ROM P/E entry + clock notification + exit once.
-; Stages (DESIGN.md 12): 1 selfsum, 2 callback, 3 FCU idle, 4 RAM copy, 5 clock, 6 CMT1, 7 P/E entry + exit,
+; Stages: 1 selfsum, 2 callback, 3 FCU idle, 4 RAM copy, 5 clock, 6 CMT1, 7 P/E entry + exit,
 ; production: + notification. A DIAG=K build returns 0 right after stage K (later stages are not assembled).
 ; GUARD build: after a clean probe, erase + blank-check block 0x50000 (the validity word 0x5FFFE) through the same
 ; erase path the boot's FF00 uses. No data-flash access, so "Writ" is untouched whatever happens here.
@@ -746,7 +747,7 @@ cm_ok:
         .align  4
 cm_CMT:         .long   0xFFFEC000
 cm_E_CMT:       .long   E_CMT
-cm_SPIN:        .long   CMT_SPIN                ; L3: bounded far below the watchdog, see CMT_SPIN
+cm_SPIN:        .long   CMT_SPIN                ; bounded far below the watchdog, see CMT_SPIN
         .endif
 
         .if DIAG == 0 or DIAG >= 3
@@ -841,7 +842,7 @@ pn_entered:
         bra     pn_ret
         nop
 pn_ready:
-        bsr     fw_note                         ; G7: FSTATR1 errors before any P/E command (latched)
+        bsr     fw_note                         ; FSTATR1 errors before any P/E command (latched)
         nop
         mov     r0, r2
         mov.l   px_FSTATR0, r1
@@ -954,7 +955,7 @@ pl_ret:
         rts
         nop
 
-; FCU reset followed by re-notification (review L1). FRESET clears FENTRYR and PBAN (Table 24.3 note 1) and the
+; FCU reset followed by re-notification. FRESET clears FENTRYR and PBAN (Table 24.3 note 1) and the
 ; boot notifies only at start-up (0x1574), so without this the boot's later data-flash commands in the same power
 ; cycle ("Writ" erase/program on the next FF00, 0304) would run on an un-notified FCU. Used for every FRESET:
 ; erase/program FRDY timeout, pe_leave with FRDY=0, and both resets inside pe_exit.
@@ -1087,7 +1088,7 @@ px_STICKY:      .long   fw_sticky
 ; Only fcu_reset calls this.
 fcu_freset:
         sts.l   pr, @-r15
-        bsr     fw_note                         ; record FSTATR1 errors before FRESET clears them (G4)
+        bsr     fw_note                         ; record FSTATR1 errors before FRESET clears them
         nop
         mov.l   fr_FRESETR, r1
         mov.l   fr_CC01, r0
@@ -1330,7 +1331,7 @@ pm_W1:          .long   0x32413030 + PIM        ; "2A07" / "2A08"
         .endif
 
 ; ---------------------------------------------------------------------------------------------- exceptions
-; Manual review G2 (manual p.917, 979): the boot leaves VBR = 0, so an NMI or CPU exception during P/E would fetch
+; Manual p.917, 979: the boot leaves VBR = 0, so an NMI or CPU exception during P/E would fetch
 ; its vector from ROM, which is unreadable while FENTRYR != 0. Every driver call points VBR 16 bytes below vec_tab
 ; (common) and restores it in c_done. Vectors 4..16 (general/slot illegal instruction, CPU/DMAC address error, NMI,
 ; UBC, FPU, H-UDI, register bank over/underflow) land in exc_entry; IRQs stay masked (SR.I = 15). The

@@ -6,7 +6,7 @@ This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
 Minimal SH-2 assembler + disassembler for the flash driver (big-endian, plain SH-2 subset only,
-no SH-2A 32-bit forms, no FPU). Written for reviewability, not speed.
+no SH-2A 32-bit forms, no FPU). Written to be read, not for speed.
 
 Source syntax (one statement per line, ';' starts a comment):
     label:                      a label (may share a line with a statement)

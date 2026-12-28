@@ -25,7 +25,7 @@ use the assembler or the source. Exit status 0 = all checks pass.
      policy constant; 'ZPD1'..'ZPD7' / 'ZPP7' 'ZPP8' diagnostic variants must contain no erase command (20), no
      program command (E8) and no 0xC000 (their erase/write entries refuse before any FCU access); the guard
      variant has no program command (no write); only PIM variants may use the product-MAT constants
- 10. VBR (manual review G2): exactly two `ldc ..,vbr` (prologue RAM table, epilogue restore) and one `stc vbr`;
+ 10. exception vectors: exactly two `ldc ..,vbr` (prologue RAM table, epilogue restore) and one `stc vbr`;
      the prologue's value VBR is in the blob and vectors 4,6,9..16 at VBR+4n all point at one handler inside the
      blob; that handler's own path (not counting subroutines it calls) has no rts/rte and ends in `bra .`
 """
@@ -57,7 +57,7 @@ WHITELIST = {
     0x00000080: '128 words per page',
     # timing
     3125000: 'ERASE_TMO', 12500000: 'ERASE_CAP', 37500: 'PROG_TMO', 150000: 'PROG_CAP', 12500: 'NOTIFY_TMO',
-    50000: 'NOTIFY_CAP', 250: 'RESET_HOLD', 20000: 'RESET_CAP', 4000: 'CMT spin (L3)',
+    50000: 'NOTIFY_CAP', 250: 'RESET_HOLD', 20000: 'RESET_CAP', 4000: 'CMT_SPIN',
     # masks / counts
     0x0000FB83: 'FSTATR idle mask', 0x00008000 | 0: 'FSTATR idle value / HARD_LO', 0x0000FFFF: 'CM1CMSE expected',
     0x184 >> 1: 'tick_service halfwords', 0x6C >> 1: 'wdt_kick halfwords',

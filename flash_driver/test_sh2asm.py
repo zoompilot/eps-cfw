@@ -1,29 +1,29 @@
-#!/usr/bin/env python3
 """
 Copyright (c) 2026-, Zeph Leggett.
 
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-Self-tests for sh2asm.py against the real image (read-only):
-  1. For every 2-byte instruction Ghidra decoded in the boot (0x900-0x5A4D) and in the CCP kernel
-     (0x9000-0x9BFB, 0xA014-0xAE00) whose mnemonic is in the assembler's subset: convert Ghidra's text to
-     sh2asm syntax, assemble it at the same address, and compare with the image bytes.
-  2. Disassembler round trip: every 16-bit word in those ranges that sh2asm.disasm1 decodes (not '.word')
-     must re-assemble to the same word.
-  3. Policy checks: live delay slots, out-of-range immediates, misaligned literals are rejected.
-Exit status 0 only if every compared instruction matches.
+Tests of the flash driver's assembler and of its build (python3 -m pytest flash_driver).
+  build       every variant comes out of flashdrv.s with the sha256 in SHA256SUMS and passes selfcheck.py
+  refusals    live delay slots, immediates out of range and wrong literals are refused; a snippet encoded by hand from the manual
+              comes out right
+  round trip  every halfword of the stock boot and calibration kernel that disasm1 decodes assembles to the same halfword again
+              (needs EPS_STOCK_IMAGE)
+  listing     every instruction of the subset in your own disassembly of those ranges assembles to the stock image's bytes
+              (needs EPS_STOCK_IMAGE and EPS_LISTING: lines of "address TAB instruction", as Ghidra exports them)
 """
-import os, re, sys, collections
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import collections, hashlib, os, re, sys
+import pytest
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import build, selfcheck
 from sh2asm import Assembler, AsmError, disasm1
 
-# Your own stock image and your own disassembly listing of it (neither is in this repository; README "Inputs").
-if not (os.environ.get('EPS_STOCK_IMAGE') and os.environ.get('EPS_LISTING')):
-    print('SKIP: test_sh2asm.py needs EPS_STOCK_IMAGE and EPS_LISTING (your own listing of your own image)')
-    sys.exit(0)
-IMG = open(os.environ['EPS_STOCK_IMAGE'], 'rb').read()
-LIST = os.environ['EPS_LISTING']
+IMG = open(os.environ['EPS_STOCK_IMAGE'], 'rb').read() if os.environ.get('EPS_STOCK_IMAGE') else None
+LIST = os.environ.get('EPS_LISTING')
+needs_image = pytest.mark.skipif(not IMG, reason='needs EPS_STOCK_IMAGE, your own stock image')
+needs_listing = pytest.mark.skipif(not (IMG and LIST), reason='needs EPS_STOCK_IMAGE and EPS_LISTING, your own disassembly of it')
 RANGES = [(0x900, 0x5A4E), (0x9000, 0x9BFC), (0xA014, 0xAE00)]
 SUBSET = {'nop', 'rts', 'clrt', 'sett', 'shll', 'shlr', 'shll2', 'shlr2', 'shll8', 'shlr8', 'shll16', 'shlr16',
           'dt', 'movt', 'bt', 'bf', 'bra', 'bsr', 'jsr', 'jmp', 'stc', 'ldc', 'sts.l', 'lds.l', 'tst', 'and',
@@ -46,6 +46,7 @@ def ghidra_to_src(mn, ops):
     return mn, o
 
 
+@needs_listing
 def test_listing():
     rows = []
     for l in open(LIST):
@@ -68,9 +69,11 @@ def test_listing():
         got = int.from_bytes(IMG[a:a + 2], 'big')
         if len(w) == 1 and w[0] == got: stats['ok'] += 1; stats['ok_' + smn] += 1
         else: bad.append((a, txt, [hex(x) for x in w], hex(got)))
-    return stats, bad
+    assert not bad, bad[:40]
+    assert stats['ok'] > 1000, dict(stats)
 
 
+@needs_image
 def test_roundtrip():
     stats = collections.Counter(); bad = []
     for lo, hi in RANGES:
@@ -87,39 +90,31 @@ def test_roundtrip():
                 bad.append((a, t, str(e))); continue
             if w2 == [w]: stats['ok'] += 1
             else: bad.append((a, t, hex(w), [hex(x) for x in w2]))
-    return stats, bad
+    assert not bad, bad[:40]
+    assert stats['ok'] > 1000, dict(stats)
 
 
-def expect_error(src, what):
-    try:
+@pytest.mark.parametrize('src', [
+    pytest.param('.org 0\n bra x\n add #1,r0\nx: nop\n', id='live delay slot'),
+    pytest.param('.org 0\n mov #200,r0\n', id='immediate out of range'),
+    pytest.param('.org 0\n mov.l L,r1\n nop\n.align 4\nL: .word 1\n', id='mov.l of a .word'),
+    pytest.param('.org 0\n rts\n', id='file ends in a delay slot'),
+    pytest.param('.org 0\n mov.b r1,@(4,r2)\n', id='mov.b with displacement from another register than r0'),
+])
+def test_refused(src):
+    with pytest.raises(AsmError):
         Assembler().assemble(src)
-    except AsmError:
-        return True
-    print('POLICY FAIL (accepted):', what); return False
 
 
-def test_policy():
-    ok = True
-    ok &= expect_error('.org 0\n bra x\n add #1,r0\nx: nop\n', 'live delay slot')
-    ok &= expect_error('.org 0\n mov #200,r0\n', 'imm out of range')
-    ok &= expect_error('.org 0\n mov.l L,r1\n nop\n.align 4\nL: .word 1\n', 'mov.l of a .word')
-    ok &= expect_error('.org 0\n rts\n', 'file ends in delay slot')
-    ok &= expect_error('.org 0\n mov.b r1,@(4,r2)\n', 'mov.b disp store from non-r0')
-    # known-good snippet with exact expected bytes (hand-encoded from the manual's opcode table)
+def test_snippet():
     src = '.org 0xFFF80000\n mov.l L,r1\n mov.w @r1,r0\n bt x\n nop\nx: rts\n nop\n.align 4\nL: .long 0xFFFFA900\n'
-    b = Assembler().assemble(src)
-    want = bytes.fromhex('d102 6011 8900 0009 000b 0009 ffffa900'.replace(' ', ''))
-    if b != want: print('POLICY FAIL snippet', b.hex(), want.hex()); ok = False
-    return ok
+    assert Assembler().assemble(src) == bytes.fromhex('d102 6011 8900 0009 000b 0009 ffffa900')
 
 
-if __name__ == '__main__':
-    s1, b1 = test_listing()
-    print('listing compare:', dict(sorted(s1.items())))
-    for x in b1[:40]: print('  MISMATCH', hex(x[0]), x[1:])
-    s2, b2 = test_roundtrip()
-    print('disasm round trip:', dict(s2))
-    for x in b2[:40]: print('  RT MISMATCH', hex(x[0]), x[1:])
-    pol = test_policy()
-    print('policy tests:', 'ok' if pol else 'FAIL')
-    sys.exit(0 if not b1 and not b2 and pol and s1['ok'] > 1000 else 1)
+@pytest.mark.parametrize('name', build.VARIANTS)
+def test_build(name, tmp_path):
+    want = dict(reversed(line.split()) for line in open(os.path.join(HERE, 'SHA256SUMS')))
+    blob, _ = build.build(name)
+    assert hashlib.sha256(blob).hexdigest() == want[name + '.bin']
+    (tmp_path / 'driver.bin').write_bytes(blob)
+    assert selfcheck.main(str(tmp_path / 'driver.bin'))

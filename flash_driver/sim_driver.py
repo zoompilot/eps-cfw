@@ -5,21 +5,22 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-Pre-emulator test bench for flashdrv.bin. NOT the project emulator: a small SH-2 interpreter for exactly the
+Test bench for flashdrv.bin, without the SH-2A emulator: a small SH-2 interpreter for exactly the
 instruction subset sh2asm emits, plus a strict model of the SH72A0 ROM FCU written from the hardware manual
 (R01UH0164EJ0100 section 24), CMT1, RCCR and the boot's calling convention (0x3BF0..0x3CFA).
 Anything the model does not expect raises Strict (test failure): ROM reads while FENTRYR != 0, FCU command
 cycles outside the target block, writes to memory other than the allowed set, reads of stale ROM-cache lines,
 unknown opcodes, register/stack/SR corruption seen by the caller.
+The FCU model is our own reading of the manual, so this proves the driver does what we meant, not that the chip agrees.
 
-Run: python3 sim_driver.py   (exit 0 = all scenarios pass)
+Run: python3 sim_driver.py   (needs EPS_STOCK_IMAGE; exit 0 = all scenarios pass)
 """
 import os, struct, sys, random
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import build as B
 
-# your own stock image backup (not in this repository; README "Inputs")
+# your own stock image backup: the boot ROM code the driver compares and calls, and the contents to erase
 IMG = open(os.environ.get('EPS_STOCK_IMAGE') or sys.exit('set EPS_STOCK_IMAGE to your own stock image backup'), 'rb').read()
 BASE = 0xFFF80000
 PARAM = 0xFFF80D94
@@ -209,7 +210,7 @@ class Machine:
         self.cycles = 0; self.clock_ok = clock_ok; self.cmt_ok = cmt_ok
         self.stale_ranges = []; self.cache_flushes = 0; self.callbacks = 0; self.allowed_block = None
         self.r = [0] * 16; self.sr = 0xF0; self.sr_in = 0xF1; self.pr = 0; self.t = 0; self.trace = []
-        self.vbr = 0                                # the boot never loads VBR (manual review G2)
+        self.vbr = 0                                # the boot never loads VBR
         sy = SYMS.get(bytes(blob), {})
         self.latch = sy.get('fw_sticky')            # the driver's FSTATR1 latch (vector-5 slot): writable
         self.exc = None                             # (vector, predicate(machine)) -> raise that exception once
@@ -488,41 +489,41 @@ def run():
     m.fcu.pe_write = bad_erase
     e = m.erase(0x10000, 0x10000); check('blank check catches a non-FF cell', e == 0x4003 and m.fcu_clean(), f'{e:#x}')
 
-    run_review_fixes(bl, check)
-    run_manual_review(bl, check)
+    run_resets_and_variants(bl, check)
+    run_exceptions_and_fcu_errors(bl, check)
 
     ok = all(x[1] for x in res)
     print(f'\n{sum(x[1] for x in res)}/{len(res)} scenarios passed')
     return ok
 
 
-def run_review_fixes(bl, check):
-    """Scenarios added for the review fixes (flash/review/REVIEW.md): L1, L3, M1 guard variant, M3 diagnostic ladder."""
-    print('-- review fixes')
-    # L1: a reset inside pe_exit (FCU wedged after the status clear) now re-notifies
+def run_resets_and_variants(bl, check):
+    """FCU resets and the notification after them, a stopped timer, the guard variant, the diagnostic variants."""
+    print('-- resets and variants')
+    # a reset inside pe_exit (FCU wedged after the status clear) notifies the clock again
     m = Machine(bl, fcu_kw={'prog_fail': True, 'hang_clear_once': True}); m.init(); m.erase(0x10000, 0x10000)
     r0 = m.fcu.resets
     e = m.write_page(0x10000, bytes(range(256)))
-    check('L1: reset in pe_exit re-notifies (PRGERR, wedged status clear)',
+    check('reset in pe_exit re-notifies (PRGERR, wedged status clear)',
           e == 0x8000 | 0x0200 | 0x90 and m.fcu.resets == r0 + 1 and m.fcu_clean(), f'{e:#x} resets={m.fcu.resets - r0} notified={m.fcu.notified}')
-    # L1: FRDY timeout, and the re-notification after the reset hangs too: second FRESET, read mode, error returned
+    # FRDY timeout, and the re-notification after the reset hangs too: second FRESET, read mode, error returned
     m = Machine(bl, fcu_kw={'hang': 'erase', 'notify_ok_left': 2}); m.init()      # init + the erase's own notify work
     e = m.erase(0x10000, 0x10000)
     f = m.fcu
-    check('L1: re-notify fails -> second FRESET, FENTRYR 0, error', e == 0x3004 and f.fentryr == 0 and f.resets == 2
+    check('re-notify fails -> second FRESET, FENTRYR 0, error', e == 0x3004 and f.fentryr == 0 and f.resets == 2
           and f.notified is None and f.busy_until is None, f'{e:#x} resets={f.resets} fentryr={f.fentryr} notified={f.notified}')
-    # L1: every FRESET in the normal timeout paths is followed by a notification of 10 MHz
+    # every FRESET in the normal timeout paths is followed by a notification of 10 MHz
     for kind in ('erase', 'program'):
         m = Machine(bl, fcu_kw={'hang': kind}); m.init()
         if kind == 'program': m.erase(0x10000, 0x10000)
         e = m.erase(0x10000, 0x10000) if kind == 'erase' else m.write_page(0x10000, bytes(range(256)))
-        check(f'L1: {kind} FRDY timeout -> one FRESET, notified 10 after it', e == 0x3004 and m.fcu.resets == 1 and m.fcu.notified == 10
+        check(f'{kind} FRDY timeout -> one FRESET, notified 10 after it', e == 0x3004 and m.fcu.resets == 1 and m.fcu.notified == 10
               and m.fcu_clean(), f'{e:#x}')
-    # L3: chk_cmt1 with a stopped counter gives up quickly (1 instruction = 1 us in this bench)
+    # chk_cmt1 with a stopped counter gives up quickly (1 instruction = 1 us in this bench)
     m = Machine(bl, cmt_ok=False); c0 = m.cycles; e = m.init()
-    check('L3: CMT1 stopped -> 0x1006 within 30 ms, no FCU access', e == 0x1006 and not m.fcu.cmd_log and m.cycles - c0 < 30000,
+    check('CMT1 stopped -> 0x1006 within 30 ms, no FCU access', e == 0x1006 and not m.fcu.cmd_log and m.cycles - c0 < 30000,
           f'{e:#x} {m.cycles - c0} us')
-    # M1 guard variant: init erases 0x50000 through the normal erase checks, nothing else
+    # guard variant: init erases 0x50000 through the normal erase checks, nothing else
     g = blob('flashdrv_guard')
     m = Machine(g); m.allowed_block = None
     m.init = lambda mm=m: (setattr(mm, 'allowed_block', [(0x10000, 0x20000), (0x50000, 0x60000)]), mm.call(0x04))[1]
@@ -542,7 +543,7 @@ def run_review_fixes(bl, check):
     e = m.erase(0x10000, 0x10000); check('guard: later FF00 erase works as production', e == 0 and m.fcu_clean(), f'{e:#x}')
     m.fcu.cmd_log = []; struct.pack_into('>III', m.ram, 0xD9C, 0x10000, 0x100, 0xFFF80900); m.allowed_block = (0, 0)
     e = m.call(0x10); check('guard: has no write (0x2002, no FCU access)', e == 0x2002 and not m.fcu.cmd_log, f'{e:#x}')
-    # M3 diagnostic ladder: fault in stage j; variant sK passes iff K < j; production fails for every j
+    # diagnostic variants: fault in stage j; variant sK passes iff K < j; production fails for every j
     faults = {1: dict(corrupt=True), 2: dict(callback=0x4A58), 3: dict(fentry80=True), 4: dict(ramcopy_ok=False),
               5: dict(clock_ok=False), 6: dict(cmt_ok=False), 7: dict(fcu_kw={'fentry_refused': True}),
               8: dict(fcu_kw={'hang_notify': -1})}
@@ -578,20 +579,12 @@ def run_review_fixes(bl, check):
         check(f'diag s{k}: init ok, erase/write refused with no FCU access', ok and not bad and m.flash == IMG[:0x60000], f'init {e0:#x} {bad}')
 
 
-def run_manual_review(bl, check):
-    """Scenarios for flash/manual_review/MANUAL_REVIEW.md: G2 (VBR), G4/G7 (FSTATR1), section 6 (product MAT)."""
-    print('-- manual review')
+def run_exceptions_and_fcu_errors(bl, check):
+    """Exceptions while the FCU works (vector table in RAM), FCU firmware errors in FSTATR1, the device-name variants."""
+    print('-- exceptions and FCU errors')
     during = lambda kind: (lambda mm: mm.fcu.busy_until is not None and mm.fcu.fentryr == 1 and
                            any((c[2] & 0xFF) == kind for c in mm.fcu.cmd_log[-2:]))   # 20 D0 = erase
-    # G2 hazard with the v1.0 driver (VBR left at 0): an NMI during erase fetches its vector from ROM in P/E mode
-    old = os.environ.get('EPS_FLASHDRV_V10', '')   # optional: the v1.0 driver build, for the G2 hazard demonstration
-    if old and os.path.exists(old):
-        m = Machine(open(old, 'rb').read()); m.init(); m.exc = (11, during(0x20))
-        try:
-            m.erase(0x10000, 0x10000); check('G2 hazard: v1.0 driver, NMI during erase -> ROM vector read in P/E', False, 'no exception taken')
-        except Strict as x:
-            check('G2 hazard: v1.0 driver, NMI during erase -> ROM vector read in P/E', 'ROMAE' in str(x), str(x)[:80])
-    # G2 fix: every vector of 4,6,9..16 during erase / program / hung erase: RAM vector, command finished or reset,
+    # every vector of 4,6,9..16 during erase / program / hung erase: RAM vector, command finished or reset,
     # read mode, then `bra .` without kicking
     for vec in (4, 6, 9, 10, 11, 12, 13, 14, 15, 16):
         for kind, kw in (('erase', {}), ('program', {}), ('hung erase', {'hang': 'erase'})):
@@ -603,45 +596,45 @@ def run_manual_review(bl, check):
             try:
                 if kind == 'program': m.write_page(0x10000, bytes(range(256)))
                 else: m.erase(0x10000, 0x10000)
-                check(f'G2: vector {vec} during {kind}', False, 'returned'); continue
+                check(f'vector {vec} during {kind}', False, 'returned'); continue
             except Spin as x:
                 f = m.fcu
                 ok = (m.vec_fetches and 0xFFF80000 <= m.vec_fetches[0][1] < 0xFFF80800 and f.fentryr == 0 and f.busy_until is None
                       and (f.resets >= 1 if kind == 'hung erase' else f.resets == 0))
                 if kind == 'erase': ok = ok and m.flash[0x10000:0x20000] == b'\xff' * 0x10000
                 cb0 = m.callbacks
-                check(f'G2: vector {vec} during {kind} -> RAM vector, read mode, spin', ok,
+                check(f'vector {vec} during {kind} -> RAM vector, read mode, spin', ok,
                       f'vec@{m.vec_fetches[0][1]:#x} fentryr={f.fentryr} resets={f.resets}')
             except Strict as x:
-                check(f'G2: vector {vec} during {kind}', False, str(x)[:100])
+                check(f'vector {vec} during {kind}', False, str(x)[:100])
     # VBR is the caller's after every return (checked in Machine.call for every call of every scenario)
     m = Machine(bl); m.vbr = 0x12340; e = m.init(); e2 = m.erase(0x10000, 0x10000)
-    check('G2: caller VBR restored after init / erase', e == 0 and e2 == 0 and m.vbr == 0x12340)
-    # G4: FCUERR after an erase that otherwise completed -> E_FCU_FW, latched; the next call is refused untouched
+    check('caller VBR restored after init / erase', e == 0 and e2 == 0 and m.vbr == 0x12340)
+    # FCUERR after an erase that otherwise completed -> E_FCU_FW, latched; the next call is refused untouched
     m = Machine(bl, fcu_kw={'fcuerr': 'erase'}); m.init()
     e = m.erase(0x10000, 0x10000); n0 = len(m.fcu.cmd_log)
     m.fcu.fcuerr = None; m.fcu.fstatr1 = 0                       # as if an FRESET had cleared the evidence
     e2 = m.erase(0x30000, 0x10000, allowed=(0, 0)); e3 = m.write_page(0x10000, bytes(256))
-    check('G4: FCUERR after erase -> 0x3009; later erase/write refused with no FCU access', e == 0x3009 and e2 == 0x3009
+    check('FCUERR after erase -> 0x3009; later erase/write refused with no FCU access', e == 0x3009 and e2 == 0x3009
           and e3 == 0x3009 and len(m.fcu.cmd_log) == n0, f'{e:#x} {e2:#x} {e3:#x}')
-    # G4: FCUERR on a hung erase: the timeout FRESET would clear FSTATR1, the latch keeps it
+    # FCUERR on a hung erase: the timeout FRESET would clear FSTATR1, the latch keeps it
     m = Machine(bl, fcu_kw={'fcuerr': 'erase_hang'}); m.init()
     e = m.erase(0x10000, 0x10000)
-    check('G4: FCUERR + FRDY timeout -> recorded before FRESET, 0x3009', e == 0x3009 and m.fcu.resets >= 1 and m.fcu.fstatr1 == 0,
+    check('FCUERR + FRDY timeout -> recorded before FRESET, 0x3009', e == 0x3009 and m.fcu.resets >= 1 and m.fcu.fstatr1 == 0,
           f'{e:#x} resets={m.fcu.resets}')
-    # G4: FRDTCT after a program
+    # FRDTCT after a program
     m = Machine(bl, fcu_kw={'fcuerr': 'program'}); m.init(); m.erase(0x10000, 0x10000)
     e = m.write_page(0x10000, bytes(range(256)))
-    check('G4: FRDTCT after program -> 0x3009', e == 0x3009, f'{e:#x}')
-    # G7: FCUERR right after the notification: no erase command is issued
+    check('FRDTCT after program -> 0x3009', e == 0x3009, f'{e:#x}')
+    # FCUERR right after the notification: no erase command is issued
     m = Machine(bl); m.init(); m.fcu.fcuerr = 'notify'; m.fcu.cmd_log = []
     e = m.erase(0x10000, 0x10000)
-    check('G7: FCUERR after notification -> no erase command, 0x3009', e == 0x3009 and not any(c[2] & 0xFF == 0x20 for c in m.fcu.cmd_log)
+    check('FCUERR after notification -> no erase command, 0x3009', e == 0x3009 and not any(c[2] & 0xFF == 0x20 for c in m.fcu.cmd_log)
           and m.flash[0x10000:0x20000] == IMG[0x10000:0x20000], f'{e:#x}')
-    # G4: FSTATR1 bits present at entry (e.g. left by the boot's own data-flash command): refused before anything
+    # FSTATR1 bits present at entry (e.g. left by the boot's own data-flash command): refused before anything
     m = Machine(bl); m.fcu.fstatr1 = 0x80; e = m.init()
-    check('G4: FSTATR1 error at init entry -> 0x3009, no FCU command', e == 0x3009 and not m.fcu.cmd_log, f'{e:#x}')
-    # section 6: product information MAT device name
+    check('FSTATR1 error at init entry -> 0x3009, no FCU command', e == 0x3009 and not m.fcu.cmd_log, f'{e:#x}')
+    # product information MAT: device name
     for dev in (b'R5F72A07', b'R5F72A08', b'R5F72A06'):
         got = {}
         for k in (7, 8):
