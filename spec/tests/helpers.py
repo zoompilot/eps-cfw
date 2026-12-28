@@ -216,8 +216,9 @@ def good_frame_or_not(rng, ctr, mode, tgt):
 def random_drive(rng, n, gaps=True):
   """Inputs for n ticks of a rough drive: the reference is found, then STANDBY and DRIVE take turns while speed, wheel,
   hands and target wander, and now and then something fails: a frame, a sensor, G, stock's state, the limit table, or
-  (with gaps) stock leaves the controller out for some ticks. "unforeseen": the ticks before gave no sign of it. After
-  half of the gaps the frames go on with DRIVE at once. One drive in four is slow, with the wheel near the end stop."""
+  (with gaps) stock leaves the controller out for some ticks, or its main loop takes longer than a tick. "unforeseen": the
+  ticks before gave no sign of it. After half of the gaps the frames go on with DRIVE at once. One drive in four is slow,
+  with the wheel near the end stop."""
   feed = S.Feed()
   spd, th, tgt, hand = rng.randrange(0, 500), rng.randint(-60, 60), 0, 0
   if rng.random() < 0.25:
@@ -275,6 +276,8 @@ def random_drive(rng, n, gaps=True):
         out[-1].update(lk_torque_on=rng.choice([0, 2]), fade_state=0, buzz=0)
       else:
         inp["unforeseen"] = True
+    if gaps and not settle and gap == 0 and rng.random() < 0.002:
+      inp["tick_dt"] = rng.choice([rng.randint(5000, 10000), rng.randint(10001, 40000)])      # stock's loop overran
     if gap:
       gap -= 1
       fade = 0
