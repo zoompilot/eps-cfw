@@ -4,245 +4,224 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-release_list.py: a made-up list of seven rows, whole, then one planted error at a time; each has to refuse and to name its cause. No row here is a proof.
+release_list.py: a proof stamp passes only with exactly the rows listed for its image. Most tests use a made-up list with a row
+of every kind (image_fixtures.Records) and change one thing at a time. The real lists are checked as far as they are in this
+repository; their rows with the paths of the logs are private (EPS_PROOF_ROWS, EPS_PROOF_ROWS_ALL).
 """
 import copy
-import hashlib
 import json
 import os
 import tempfile
 import unittest
-from unittest import mock
 
-import release_list as F
+import release_list as L
+from image_fixtures import Records, sha, write
 
-sha = lambda b: hashlib.sha256(b).hexdigest()      # noqa: E731
-
-TRIAL = "2ff6f3af7a8cdf8a00ddb41210d49aa80eb4414f8dd850ad613e0e9a90b8796b"      # the trial form of the same image
+OTHER = "2ff6f3af7a8cdf8a00ddb41210d49aa80eb4414f8dd850ad613e0e9a90b8796b"          # an image without a list
 
 
-class FixedList(unittest.TestCase):
+class MadeUpList(unittest.TestCase):
   def setUp(self):
-    d = tempfile.TemporaryDirectory()
-    self.addCleanup(d.cleanup)
-    self.root = os.path.join(d.name, "in")
-    os.mkdir(self.root)
-    self.write("ruling.md", b"agreed\n")
-    log = lambda n, b: [{"path": n, "sha256": self.write(n, b)}]      # noqa: E731
-    row = lambda n, k, logs, **x: dict(name=n, result=k, ran_on="made up", logs=logs, **x)      # noqa: E731
-    self.rows = [row("a", F.MET, log("a.txt", b"a\n") + log("a2.txt", b"a2\n")), row("b", F.MET, log("b.txt", b"b\n")), row("c", F.NOT_MET, log("c.txt", b"c\n"), why="1 over"),
-                 row("d", F.GAP, [], why="no time"), row("e", F.REPLACED, [], by=["a", "c"]),
-                 row("f", F.NOT_APPLY, [], why="another image"), row("g", F.GAP, log("g.txt", b"g\n"), why="in part")]
-    self.names = {F.MET: ("a", "b"), F.NOT_MET: ("c",), F.GAP: ("d", "g"), F.REPLACED: {"e": ("a", "c")}, F.NOT_APPLY: ("f",)}
-    p = mock.patch.multiple(F, NAMES=self.names, TABLE_SHA256=F.table_sha(self.rows), RULING=("ruling.md", sha(b"agreed\n")))
-    p.start()
-    self.addCleanup(p.stop)
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    self.outside = folder.name
+    self.records = Records(os.path.join(folder.name, "records"))
+    self.rows = self.records.rows
 
-  def write(self, n, b):
-    with open(os.path.join(self.root, n), "wb") as f:
-      f.write(b)
-    return sha(b)
-
-  def ask(self, rows=None, image=F.IMAGE, pin=False, **top):
+  def ask(self, rows=None, image=L.IMAGE, listed=None, follow=False, **more):
+    """The problems of a stamp with these rows. follow: the checksum of the table is the one of these rows, as if a wrong list
+    had been written into release_list.py."""
     rows = self.rows if rows is None else rows
-    s = {"release_list": {"format": F.FORMAT, "image_sha256": F.IMAGE, "rows": rows}, **top}
-    with mock.patch.object(F, "TABLE_SHA256", F.table_sha(rows) if pin else F.TABLE_SHA256):
-      return F.problems(s, image, self.root)
+    listed = dict(listed or {}, **({"table": L.table_sha(rows)} if follow else {}))
+    with self.records.listed(image, **listed):
+      return L.problems({**self.records.in_stamp(image, rows), **more}, image)
 
-  def changed(self, i, **x):
-    r = copy.deepcopy(self.rows)
-    r[i].update(x)
-    return r
+  def changed(self, i, **fields):
+    rows = copy.deepcopy(self.rows)
+    rows[i].update(fields)
+    return rows
 
-  def refused(self, got, text):
-    self.assertTrue(any(text in g for g in got), (text, got))
+  def without(self, i, field):
+    rows = copy.deepcopy(self.rows)
+    del rows[i][field]
+    return rows
 
-  def test_whole_list_passes(self):
-    self.assertEqual(self.ask(), [])
+  def refused(self, problems, text):
+    self.assertTrue(any(text in p for p in problems), (text, problems))
 
-  def test_missing_row(self):
-    for i in range(7):
-      for pin in (False, True):      # pin: also when the checksum of the table was typed for the wrong list
-        self.refused(self.ask(self.rows[:i] + self.rows[i + 1:], pin=pin), f"row '{'abcdefg'[i]}': missing")
+  def test_whole_list(self):
+    for image in (L.IMAGE, L.IMAGE_ALL):
+      with self.subTest(image[:8]):
+        self.assertEqual(self.ask(image=image), [])
 
-  def test_extra_row(self):
-    for k in F.KINDS:
-      r = self.rows + [dict(name="new", result=k, ran_on="x", logs=[])]
-      self.refused(self.ask(r, pin=True), "row 'new': not in the reviewer's list")
-      self.assertTrue(self.ask(r))
-
-  def test_row_twice(self):
-    self.refused(self.ask(self.rows + [self.rows[0]], pin=True), "row 'a': 2 times")
+  def test_row_missing_added_or_twice(self):
+    for i, row in enumerate(self.rows):
+      for follow in (False, True):
+        self.refused(self.ask([*self.rows[:i], *self.rows[i + 1:]], follow=follow), f"row {row['name']!r}: missing")
+      self.refused(self.ask([*self.rows, row], follow=True), f"row {row['name']!r}: 2 times")
+    for kind in L.KINDS:
+      rows = [*self.rows, {"name": "new", "result": kind, "ran_on": "x", "logs": []}]
+      self.refused(self.ask(rows, follow=True), "row 'new': not in this image's list")
+      self.refused(self.ask(rows), "the table is not the listed one")
 
   def test_every_other_result(self):
-    for i, r in enumerate(self.rows):
-      for k in (*F.KINDS, "pass", "MET", "met ", None, True):
-        if k != r["result"]:
-          self.refused(self.ask(self.changed(i, result=k), pin=True), f"row '{r['name']}': ")
+    for i, row in enumerate(self.rows):
+      for result in (*L.KINDS, "pass", "MET", "met ", None, True):
+        if result != row["result"]:
+          with self.subTest(row["name"], result=result):
+            self.refused(self.ask(self.changed(i, result=result), follow=True), f"row {row['name']!r}: ")
 
-  def test_changed_text_order_or_field(self):
-    self.refused(self.ask(self.changed(0, ran_on="something else")), "not the one the reviewer read")
-    self.refused(self.ask(self.rows[::-1]), "not the one the reviewer read")
-    self.refused(self.ask(self.changed(0, note="x"), pin=True), "row 'a': fields")
-    self.refused(self.ask(self.changed(0, ran_on=" "), pin=True), "what it ran on")
+  def test_row_that_was_not_met_called_met(self):
+    for i in (2, 3, 5, 6):
+      rows = self.changed(i, result=L.MET, logs=self.rows[0]["logs"])
+      del rows[i]["why"]
+      self.refused(self.ask(rows, follow=True), f"result 'met', listed as {self.rows[i]['result']!r}")
 
-  def test_log_changed_gone_or_none(self):
-    self.write("a2.txt", b"a3\n")
+  def test_text_order_or_field_changed(self):
+    self.refused(self.ask(self.changed(0, ran_on="something else")), "the table is not the listed one")
+    self.refused(self.ask(self.rows[::-1]), "the table is not the listed one")
+    self.refused(self.ask(self.changed(0, note="x"), follow=True), "row 'a': fields")
+    self.refused(self.ask(self.changed(0, ran_on=" "), follow=True), "row 'a': doesn't say what it ran on")
+    for i, row in enumerate(self.rows):
+      for field in set(row) - {"name"}:
+        with self.subTest(row["name"], without=field):
+          self.refused(self.ask(self.without(i, field), follow=True), f"row {row['name']!r}: fields")
+
+  def test_reason(self):
+    for i in (2, 3, 5, 6):
+      for why in ("", "  ", None, 5):
+        self.refused(self.ask(self.changed(i, why=why), follow=True), f"row {self.rows[i]['name']!r}: doesn't say why")
+    for i in (0, 4):                                       # a row that needs none must not have one
+      self.refused(self.ask(self.changed(i, why="x"), follow=True), f"row {self.rows[i]['name']!r}: fields")
+
+  def test_log_changed_missing_or_absent(self):
+    self.records.log("a2.txt", "changed")
     self.refused(self.ask(), "row 'a': a2.txt has")
-    self.write("a2.txt", b"a2\n")
+    self.records.log("a2.txt")
     self.assertEqual(self.ask(), [])
-    os.remove(os.path.join(self.root, "c.txt"))
+    self.records.log("g.txt", "changed")                   # the log of a row that is a gap counts too
+    self.refused(self.ask(), "row 'g': g.txt has")
+    self.records.log("g.txt")
+    os.remove(os.path.join(self.records.root, "c.txt"))
     self.refused(self.ask(), "row 'c': c.txt is not there")
     for i in (0, 2):
-      self.refused(self.ask(self.changed(i, logs=[]), pin=True), "no log")
+      self.refused(self.ask(self.changed(i, logs=[]), follow=True), f"row {self.rows[i]['name']!r}: no log")
+    for logs in (None, "b.txt", ["b.txt"], [{"path": "b.txt"}]):
+      self.refused(self.ask(self.changed(1, logs=logs), follow=True), "row 'b': logs are not")
+    self.records.log("c.txt")
+    new = self.records.log("b.txt", "changed")             # with its own new checksum in the stamp
+    self.refused(self.ask(self.changed(1, logs=[new])), "the table is not the listed one")
 
-  def test_changed_log_with_its_own_new_checksum(self):
-    new = self.write("b.txt", b"other\n")
-    self.refused(self.ask(self.changed(1, logs=[{"path": "b.txt", "sha256": new}])), "not the one the reviewer read")
+  def test_log_outside_the_records(self):
+    outside = os.path.join(self.outside, "out.txt")
+    write(b"b", outside)
+    os.symlink(outside, os.path.join(self.records.root, "link.txt"))
+    for path in ("../out.txt", outside, "link.txt", "", None):
+      with self.subTest(path):
+        self.refused(self.ask(self.changed(1, logs=[{"path": path, "sha256": sha(b"b")}]), follow=True), "row 'b': path")
 
-  def test_path_out_of_the_folder(self):
-    out = os.path.join(os.path.dirname(self.root), "out.txt")
-    with open(out, "wb") as f:
-      f.write(b"b\n")
-    os.symlink(out, os.path.join(self.root, "link.txt"))
-    for p in ("../out.txt", out, "link.txt", "", None):
-      self.refused(self.ask(self.changed(1, logs=[{"path": p, "sha256": sha(b"b\n")}]), pin=True), "row 'b': path")
+  def test_replaced_row(self):
+    self.refused(self.ask(self.changed(4, by=["b"]), follow=True), "row 'e': replaced by")
+    # nothing, a gap, itself, a row that doesn't apply, no row at all
+    for by in ((), ("d",), ("e",), ("f",), ("nobody",)):
+      with self.subTest(by):
+        names = {**self.records.names, L.REPLACED: {"e": by}}
+        self.refused(self.ask(self.changed(4, by=list(by)), listed={"names": names}, follow=True),
+                     "row 'e': no row that ran took its place")
 
-  def test_replaced_by(self):
-    self.refused(self.ask(self.changed(4, by=["b"]), pin=True), "row 'e': replaced by")
-    r = copy.deepcopy(self.rows)
-    del r[4]["by"]
-    self.refused(self.ask(r, pin=True), "row 'e': fields")
-    for by in ((), ("d",), ("e",), ("f",), ("nobody",)):      # by nothing, a gap, itself, a row that doesn't apply, a row that isn't there
-      with mock.patch.dict(F.NAMES, {F.REPLACED: {"e": by}}):
-        self.refused(self.ask(self.changed(4, by=list(by)), pin=True), "taken by no row that ran")
+  def test_list_of_another_image(self):
+    with self.records.listed(L.IMAGE_ALL):
+      self.refused(L.problems(self.records.in_stamp(L.IMAGE), L.IMAGE_ALL),
+                   f"the release list is for image {L.IMAGE[:12]}")
+      self.refused(L.problems(self.records.in_stamp(OTHER), OTHER), f"no proof list for image {OTHER[:12]}")
 
-  def test_why(self):
-    for i in (2, 3, 5, 6):
-      for w in ("", "  ", None, 5):
-        self.refused(self.ask(self.changed(i, why=w), pin=True), f"row '{'abcdefg'[i]}': doesn't say why")
-      r = copy.deepcopy(self.rows)
-      del r[i]["why"]
-      self.refused(self.ask(r, pin=True), "doesn't say why")
-    for i in (0, 4):
-      self.refused(self.ask(self.changed(i, why="x"), pin=True), f"row '{'abcdefg'[i]}': fields")
-
-  def test_gap_log_is_checked_too(self):
-    self.write("g.txt", b"other\n")
-    self.refused(self.ask(), "row 'g': g.txt has")
-
-  def test_doesnt_apply_or_gap_called_met(self):
-    for i in (3, 5, 6):
-      r = self.changed(i, result=F.MET, logs=self.rows[0]["logs"])
-      del r[i]["why"]
-      self.refused(self.ask(r, pin=True), "result 'met', the reviewer's is")
-
-  def test_said(self):
-    self.assertIn("did not run", F.said())
-    self.assertIn("7 rows, 2 met, 1 not met as written (no objection), 2 gaps (not run), 1 not run and replaced by other rows, 1 don't apply", F.said())
-
-  def test_old_form_beside_it(self):
-    for k in ("proofs", "v6_sections", "v6_images"):
-      self.refused(self.ask(**{k: []}), f"the stamp carries {k}")
-
-  def test_other_image(self):
-    other = "0" + F.IMAGE[1:]
-    self.assertFalse(F.applies(other) or F.applies(F.IMAGE[:12]) or F.applies(None))
-    self.refused(self.ask(image=other), "for 19393dc82d1a and 59f571e2d2d3 only")
-    self.assertFalse(F.applies(TRIAL))
-    self.refused(self.ask(image=TRIAL), "for 19393dc82d1a and 59f571e2d2d3 only, not for 2ff6f3af7a8c")
-    s = {"release_list": {"format": F.FORMAT, "image_sha256": other, "rows": self.rows}}
-    self.refused(F.problems(s, F.IMAGE, self.root), "the fixed list is for image")
-
-  def test_ruling_and_form(self):
-    self.write("ruling.md", b"agreed, later changed\n")
+  def test_signed_record(self):
+    self.records.log("ruling.md", "changed later")
     self.refused(self.ask(), "ruling.md has")
-    for s in ({}, {"release_list": None}, {"release_list": {"format": F.FORMAT, "image_sha256": F.IMAGE, "rows": {}}}):
-      self.refused(F.problems(s, F.IMAGE, self.root), "holds no fixed list")
-    self.refused(F.problems({"release_list": {"format": "x", "image_sha256": F.IMAGE, "rows": self.rows}}, F.IMAGE, self.root), "format 'x'")
 
-  def test_name_typed_in_two_kinds(self):
-    with mock.patch.dict(F.NAMES, {F.GAP: ("d", "g", "a")}):
-      self.refused(self.ask(), "typed twice")
+  def test_form_of_the_stamp(self):
+    listed = self.records.in_stamp(L.IMAGE)["release_list"]
+    for stamp in ({}, {"release_list": None}, {"release_list": {**listed, "rows": {}}},
+                  {"release_list": {**listed, "more": 1}},
+                  *({"release_list": {k: v for k, v in listed.items() if k != field}} for field in listed)):
+      with self.subTest(sorted(stamp.get("release_list") or ())), self.records.listed(L.IMAGE):
+        self.refused(L.problems(stamp, L.IMAGE), "holds no release list")
+    with self.records.listed(L.IMAGE):
+      self.refused(L.problems({"release_list": {**listed, "format": "x"}}, L.IMAGE), "format 'x'")
+    for old in ("proofs", "v6_sections", "v6_images"):
+      self.refused(self.ask(**{old: []}), f"the stamp carries {old}")
 
-  def test_nothing_typed_in_refuses(self):
-    for k in ("TABLE_SHA256", "RULING"):
-      with mock.patch.object(F, k, None):
-        self.refused(F.problems({"release_list": {"format": F.FORMAT, "image_sha256": F.IMAGE, "rows": self.rows}}, F.IMAGE, self.root), "not typed in yet")
+  def test_incomplete_list_in_the_builder(self):
+    names = self.records.names
+    for listed in ({"table": None}, {"ruling": None}, {"names": {**names, L.MET: ()}}):
+      with self.subTest(listed):
+        self.refused(self.ask(listed=listed), "this image's list is not complete")
+    self.refused(self.ask(listed={"names": {**names, L.GAP: ("d", "g", "a")}}), "listed twice")
 
-
-class SecondImage(unittest.TestCase):
-  """59f571e2 has its own list: the form is the same code, so here only that each image is asked for its own rows, checksum and ruling"""
-  def setUp(self):
-    d = tempfile.TemporaryDirectory()
-    self.addCleanup(d.cleanup)
-    self.root = d.name
-    for n in ("a.txt", "ruling.md"):
-      with open(os.path.join(self.root, n), "wb") as f:
-        f.write(b"a\n")
-    self.rows = [dict(name="a", result=F.MET, ran_on="made up", logs=[{"path": "a.txt", "sha256": sha(b"a\n")}]), dict(name="g", result=F.GAP, ran_on="no car", logs=[], why="no time")]
-    p = mock.patch.multiple(F, NAMES_ALL={F.MET: ("a",), F.NOT_MET: (), F.GAP: ("g",), F.REPLACED: {}, F.NOT_APPLY: ()}, TABLE_ALL=F.table_sha(self.rows),
-                            RULING_ALL=("ruling.md", sha(b"a\n")))
-    p.start()
-    self.addCleanup(p.stop)
-
-  def ask(self, rows=None, image=F.IMAGE_ALL, says=None):
-    return F.problems({"release_list": {"format": F.FORMAT, "image_sha256": says or image, "rows": self.rows if rows is None else rows}}, image, self.root)
-
-  def test_its_own_list(self):
-    self.assertEqual(self.ask(), [])
-    self.assertIn("2 rows, 1 met, 0 not met as written (no objection), 1 gaps (not run)", F.said(F.IMAGE_ALL))
-    self.assertIn("141 rows", F.said())
-
-  def test_one_list_never_serves_the_other(self):
-    self.assertTrue(any("missing" in g for g in self.ask(image=F.IMAGE)))
-    self.assertTrue(any("the fixed list is for image 19393dc82d1a" in g for g in self.ask(says=F.IMAGE)))
-
-  def test_planted(self):
-    for rows, text in ((self.rows[:1], "row 'g': missing"), ([dict(self.rows[0], ran_on="x"), self.rows[1]], "not the one the reviewer read"),
-                       ([self.rows[0], dict(name="g", result=F.MET, ran_on="x", logs=self.rows[0]["logs"])], "result 'met', the reviewer's is")):
-      self.assertTrue(any(text in g for g in self.ask(rows)), text)
-    with open(os.path.join(self.root, "ruling.md"), "ab") as f:
-      f.write(b"later\n")
-    self.assertTrue(any("ruling.md has" in g for g in self.ask()))
-
-  def test_no_ruling_refuses(self):
-    with mock.patch.object(F, "RULING_ALL", None):
-      self.assertTrue(any("not typed in yet" in g for g in self.ask()))
-
-  def test_typed_in(self):
-    if not os.environ.get("EPS_PROOF_ROWS_ALL"):
-      self.skipTest("EPS_PROOF_ROWS_ALL unset: the private proof list isn't in this repo")
-    mock.patch.stopall()
-    with open(os.environ["EPS_PROOF_ROWS_ALL"]) as f:
-      rows = json.load(f)
-    self.assertEqual(F.problems({"release_list": {"format": F.FORMAT, "image_sha256": F.IMAGE_ALL, "rows": rows}}, F.IMAGE_ALL), [])
+  def test_summary(self):
+    with self.records.listed(L.IMAGE):
+      text = L.summary(L.IMAGE)
+    self.assertIn("7 rows: 2 met, 1 not met as written (no objection), 2 gaps (not run), "
+                  "1 not run and replaced by other rows, 1 don't apply", text)
 
 
-class TypedIn(unittest.TestCase):
-  """the reviewer's real list, as it stands in the module and in the reviewer's own file, which is private (EPS_PROOF_ROWS)"""
-  def setUp(self):
-    if not os.environ.get("EPS_PROOF_ROWS"):
-      self.skipTest("EPS_PROOF_ROWS unset: the private proof list isn't in this repo")
-    with open(os.environ["EPS_PROOF_ROWS"]) as f:
-      self.rows = json.load(f)
-    self.s = {"release_list": {"format": F.FORMAT, "image_sha256": F.IMAGE, "rows": self.rows}}
+class RealLists(unittest.TestCase):
+  """The two lists in release_list.py. They belong to signed records and must not change."""
 
-  def test_whole(self):
-    self.assertEqual(F.problems(self.s, F.IMAGE), [])
-    self.assertEqual([len(F.NAMES[k]) for k in F.KINDS], [24, 12, 17, 67, 21])
+  def test_only_two_images(self):
+    self.assertEqual(set(L.LISTS), {L.IMAGE, L.IMAGE_ALL})
+    self.assertEqual((L.IMAGE[:8], L.IMAGE_ALL[:8]), ("19393dc8", "59f571e2"))
+    for image in (OTHER, "0" + L.IMAGE[1:], L.IMAGE[:12], L.IMAGE.upper(), "", None):
+      with self.subTest(image):
+        self.assertFalse(L.applies(image))
+        self.assertIn("no proof list for image", L.problems(self.empty(image), image)[0])
 
-  def test_every_old_name_is_in(self):
-    import release_gate
-    self.assertEqual({f"{i}/{c}" for i, cs in release_gate.SECTIONS.items() for c in cs} - {r["name"] for r in self.rows}, set())
+  def empty(self, image):
+    return {"release_list": {"format": L.FORMAT, "image_sha256": image, "rows": []}}
 
-  def test_each_row_gone_and_each_result_changed(self):
-    for i, r in enumerate(list(self.rows)):
-      self.s["release_list"]["rows"] = self.rows[:i] + self.rows[i + 1:]
-      self.assertTrue(any(f"row {r['name']!r}: missing" == g for g in F.problems(self.s, F.IMAGE)))
-      if r["result"] != F.MET:
-        self.s["release_list"]["rows"] = self.rows[:i] + [dict(r, result=F.MET)] + self.rows[i + 1:]
-        self.assertTrue(any(g.startswith(f"row {r['name']!r}: ") and "result 'met'" in g for g in F.problems(self.s, F.IMAGE)))
+  def test_data_is_unchanged(self):
+    """The names, the checksum of the table and the signed record of each image, and what they must add up to."""
+    for image, counts, digest in ((L.IMAGE, [24, 12, 17, 67, 21],
+                                   "8b21ef5cc2c821573ceb7adb9fc410993368c56bc3b1dae9e622ec7d2c71d223"),
+                                  (L.IMAGE_ALL, [10, 1, 4, 0, 0],
+                                   "63ed95cbbe5a40842615b413b649ca40236a12b03ddb1210a83a1d3753be9e00")):
+      names, table, ruling = L.LISTS[image]
+      with self.subTest(image[:8]):
+        self.assertEqual(sha(json.dumps([[names, table, ruling]], sort_keys=True).encode()), digest)
+        self.assertEqual([len(names[k]) for k in L.KINDS], counts)
+        ran = {*names[L.MET], *names[L.NOT_MET]}
+        self.assertTrue(all(by and set(by) <= ran for by in names[L.REPLACED].values()))
+        self.assertIn(f"list of {sum(counts)} rows", L.summary(image))
+
+  def test_every_listed_row_is_needed(self):
+    for image in L.LISTS:
+      problems, names = L.problems(self.empty(image), image), L.LISTS[image][0]
+      with self.subTest(image[:8]):
+        self.assertEqual({p for p in problems if p.endswith(": missing")},
+                         {f"row {n!r}: missing" for k in L.KINDS for n in names[k]})
+        self.assertTrue(any("the table is not the listed one" in p for p in problems))
+
+  def private_rows(self, variable):
+    path = os.environ.get(variable, "")
+    if not os.path.isfile(path):
+      self.skipTest(f"{variable} is not set: the rows with their logs are private")
+    with open(path) as f:
+      return json.load(f)
+
+  def test_private_rows(self):
+    for image, variable in ((L.IMAGE, "EPS_PROOF_ROWS"), (L.IMAGE_ALL, "EPS_PROOF_ROWS_ALL")):
+      with self.subTest(image[:8]):
+        rows = self.private_rows(variable)
+        stamp = self.empty(image)
+        stamp["release_list"]["rows"] = rows
+        self.assertEqual(L.problems(stamp, image), [])
+        for i, row in enumerate(rows):
+          stamp["release_list"]["rows"] = [*rows[:i], *rows[i + 1:]]
+          self.assertIn(f"row {row['name']!r}: missing", L.problems(stamp, image))
+          if row["result"] != L.MET:
+            stamp["release_list"]["rows"] = [*rows[:i], dict(row, result=L.MET), *rows[i + 1:]]
+            self.assertTrue(any(p.startswith(f"row {row['name']!r}: ") and "result 'met'" in p
+                                for p in L.problems(stamp, image)))
 
 
 if __name__ == "__main__":

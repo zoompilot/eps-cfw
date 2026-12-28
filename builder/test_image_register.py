@@ -4,102 +4,210 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-image_register.py, and the builder's own place where it asks (build_image.Build.emit), on made-up images and a register of the test's own.  python3 test_v6_register.py
+The register of all images: two images that openpilot could not tell apart are never both written. Uses registers of its own
+in a temporary folder.
 """
-import contextlib
-import hashlib
-import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import types
+import unittest
 from multiprocessing import get_context
+from unittest import mock
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-import image_register as V  # noqa: E402
+import image_register as R
+from build_image import Build, BuildError
+from check_log import sha
 
-R = []
-sha = lambda b: hashlib.sha256(b).hexdigest()      # noqa: E731
-
-
-def ok(n, x):
-  R.append((n, bool(x)))
+BUILD, CAL_ID = R.BUILD, 0x1234
+ONE, TWO = sha(b"one"), sha(b"two")
 
 
-def said(fn, *a, **k):
+def try_claim(arguments):
+  """For another process: None, or the refusal."""
   try:
-    return fn(*a, **k)
-  except V.RegisterError as e:
+    return R.claim(*arguments)
+  except R.RegisterError as e:
     return str(e)
 
 
-def one(a):
-  return said(V.claim, *a)
+class RegisterTest(unittest.TestCase):
+  def setUp(self):
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    self.folder, self.register = folder.name, os.path.join(folder.name, "register.jsonl")
+
+  def claim(self, image=ONE, kind="TEST", build=BUILD, cal_id=CAL_ID, note=""):
+    R.claim(self.register, build, cal_id, image, kind, "R-S1", note)
+
+  def image(self, data):
+    path = os.path.join(self.folder, data.decode() + ".bin")
+    with open(path, "wb") as f:
+      f.write(data)
+    return path
+
+  def check(self, data):
+    return R.check(self.register, self.image(data))
+
+  def add_line(self, text):
+    with open(self.register, "a") as f:
+      f.write(text + "\n")
+
+  def entry(self, **changed):
+    return json.dumps({"build": BUILD, "cal_id": CAL_ID, "image_sha256": ONE, "kind": "TEST", "cal": "x", "time": "t",
+                       **changed})
+
+
+class Claim(RegisterTest):
+  def test_same_numbers_other_bytes(self):
+    self.claim()
+    for kind in ("TEST", "CAR"):
+      with self.subTest(kind), self.assertRaisesRegex(R.RegisterError, f"could not tell this image from {ONE[:12]}"):
+        self.claim(TWO, kind)
+    self.assertEqual(len(R.rows(self.register)), 1)
+
+  def test_same_image_again(self):
+    self.claim()
+    self.claim()
+    self.claim(kind="CAR")
+    self.assertEqual([r["kind"] for r in R.rows(self.register)], ["TEST", "CAR"])
+    self.assertTrue(self.check(b"one")[0])
+
+  def test_other_calibration_or_build_number(self):
+    self.claim()
+    self.claim(TWO, cal_id=CAL_ID + 1)
+    self.claim(sha(b"three"), build=BUILD - 1)
+    self.assertEqual(len(R.rows(self.register)), 3)
+    self.assertTrue(self.check(b"one")[0] and self.check(b"two")[0])
+
+  def test_mutant_is_never_in_the_way(self):
+    self.claim()
+    self.claim(TWO, "MUTANT", note="limit off")
+    self.claim(kind="CAR")
+    self.assertTrue(self.check(b"one")[0])
+    passed, text = self.check(b"two")
+    self.assertFalse(passed)
+    self.assertIn("only as a mutant", text)
+
+  def test_car_image_needs_the_register(self):
+    with self.assertRaisesRegex(R.RegisterError, "is missing"):
+      self.claim(kind="CAR")
+    self.assertFalse(os.path.exists(self.register))
+
+  def test_unknown_kind(self):
+    with self.assertRaises(R.RegisterError):
+      self.claim(kind="car")
+
+  def test_number_other_software_knows(self):
+    taken = min(R.TAKEN)
+    for kind in ("TEST", "CAR"):
+      self.add_line(self.entry(cal_id=1))
+      with self.subTest(kind), self.assertRaisesRegex(R.RegisterError, "is taken"):
+        self.claim(kind=kind, cal_id=taken)
+    self.claim(TWO, "MUTANT", cal_id=taken)
+    self.claim(TWO, build=BUILD - 1, cal_id=taken)
+
+  def test_damaged_register(self):
+    for what, line in (("half a line", '{"build": 22, "cal'), ("a build that is no number", self.entry(build="0x16")),
+                       ("a short checksum", self.entry(image_sha256="ab")), ("an unknown kind", self.entry(kind="car")),
+                       ("an empty line", "")):
+      with self.subTest(what):
+        with open(self.register, "w") as f:
+          f.write(self.entry() + "\n" + line + "\n")
+        with self.assertRaisesRegex(R.RegisterError, "line 2 is no entry"):
+          self.claim()
+
+  def test_many_builds_at_the_same_moment(self):
+    """24 images with the same numbers from three processes: one is entered."""
+    with get_context("spawn").Pool(3) as pool:
+      answers = pool.map(try_claim, [(self.register, BUILD, CAL_ID, sha(b"%d" % i), "TEST", "x") for i in range(24)],
+                         chunksize=1)
+    self.assertEqual((answers.count(None), len(R.rows(self.register))), (1, 1))
+
+
+class Check(RegisterTest):
+  def test_image_that_is_not_entered(self):
+    self.claim()
+    passed, text = self.check(b"two")
+    self.assertFalse(passed)
+    self.assertIn("is not in the register", text)
+
+  def test_clash_written_by_hand(self):
+    self.claim()
+    self.add_line(self.entry(image_sha256=TWO))
+    for data in (b"one", b"two"):
+      passed, text = self.check(data)
+      self.assertFalse(passed)
+      self.assertIn("looks like", text)
+
+  def test_one_image_with_two_numbers(self):
+    self.claim()
+    self.add_line(self.entry(cal_id=CAL_ID + 1))
+    self.assertIn("more than one", self.check(b"one")[1])
+
+  def test_entered_with_a_taken_number(self):
+    self.add_line(self.entry(cal_id=min(R.TAKEN)))
+    passed, text = self.check(b"one")
+    self.assertFalse(passed)
+    self.assertIn("taken", text)
+
+  def test_scan_and_command(self):
+    """An image built elsewhere is entered from its .diff.json. The command's exit code is what other tools use."""
+    folder = os.path.join(self.folder, "images")
+    os.mkdir(folder)
+    name = os.path.join(folder, f"x_b{BUILD:02x}_R-S1")
+    for ending, data in ((".bin", b"one"),
+                         (".diff.json", json.dumps({"cal": {"name": "R-S1", "cal_id": CAL_ID}}).encode())):
+      with open(name + ending, "wb") as f:
+        f.write(data)
+
+    def command(*arguments):
+      return subprocess.run([sys.executable, "-I", R.__file__, *arguments, "--register", self.register],
+                            capture_output=True, text=True)
+    self.assertEqual(command("check", name + ".bin").returncode, 1)
+    self.assertIn("1 entered", command("scan", folder).stdout)
+    r = command("check", name + ".bin")
+    self.assertEqual(r.returncode, 0)
+    self.assertTrue(r.stdout.startswith("CAL_ID PASS: "), r.stdout)
+    self.add_line("{")
+    self.assertEqual(command("check", name + ".bin").returncode, 1)
+
+
+class InTheBuilder(RegisterTest):
+  """reports.Reports.emit asks the register before it writes a file."""
+
+  def emit(self, image, for_car=False, mutant=""):
+    """(the refusal or None, how many files were written)."""
+    out = os.path.join(self.folder, "out")
+    files = lambda: len(os.listdir(out)) if os.path.isdir(out) else 0
+    before = files()
+    b = Build(types.SimpleNamespace(for_car=for_car, cal="R-S1", out=out, mutant=mutant, image_register=self.register),
+              lambda *_: None)
+    b.img, b.cal_id, b.C = image, CAL_ID, types.SimpleNamespace(BUILD_ID=BUILD)
+    text = {name: mock.Mock(return_value="") for name in ("map_text", "cal_text", "report_text")}
+    with mock.patch.multiple(b, car_gate=mock.Mock(), diff_json=mock.Mock(return_value={}), **text):
+      try:
+        b.emit()
+      except BuildError as e:
+        return str(e), files() - before
+    return None, files() - before
+
+  def test_second_image_with_the_same_numbers(self):
+    self.assertEqual(self.emit(b"one"), (None, 6))
+    refusal, written = self.emit(b"two")
+    self.assertTrue(refusal.startswith("CAL_ID: openpilot could not tell this image from"))
+    self.assertEqual(written, 0)
+    self.assertEqual(self.emit(b"two", mutant="gain off"), (None, 6))
+
+  def test_real_register(self):
+    """Every entry is readable, and no two images of it look the same."""
+    rows = R.rows(R.REGISTER)
+    self.assertTrue(rows)
+    for r in rows:
+      self.assertIsNone(R.clash(rows, r["build"], r["cal_id"], r["image_sha256"]) if r["kind"] != "MUTANT" else None)
 
 
 if __name__ == "__main__":
-  real = os.path.getsize(V.REGISTER) if os.path.exists(V.REGISTER) else None
-  with tempfile.TemporaryDirectory() as d:
-    g, a, b = os.path.join(d, "r.jsonl"), sha(b"image"), sha(b"image with one byte of code changed")
-    say = lambda im: V.check(g, im)      # noqa: E731
-    p, q = os.path.join(d, "a.bin"), os.path.join(d, "b.bin")
-    open(p, "wb").write(b"image")
-    open(q, "wb").write(b"image with one byte of code changed")
-    ok("a car image without a register: refused, nothing made", "is not there" in said(V.claim, g, 0x16, 0x1234, a, "CAR", "R-S1") and not os.path.exists(g))
-    ok("the first image is entered", V.claim(g, 0x16, 0x1234, a, "TEST", "R-S1") is None and len(V.rows(g)) == 1 and say(p).startswith("CAL_ID PASS: 1 of 1 "))
-    ok("PLANTED: the same calibration, one byte of code changed: refused for a test and for a car, nothing entered", all("could not tell this image from " + a[:12] in said(V.claim, g, 0x16, 0x1234, b, k, "R-S1") for k in ("TEST", "CAR")) and len(V.rows(g)) == 1)
-    ok("the same image again, then for a car: allowed", V.claim(g, 0x16, 0x1234, a, "TEST", "R-S1") is None and len(V.rows(g)) == 1 and V.claim(g, 0x16, 0x1234, a, "CAR", "R-S1") is None and len(V.rows(g)) == 2 and say(p).startswith("CAL_ID PASS"))
-    ok("with another number in the calibration it is another image", V.claim(g, 0x16, 0x1235, b, "TEST", "R-S1") is None and say(q).startswith("CAL_ID PASS: 3 of 3 "))
-    m = sha(b"mutant")
-    ok("a mutant is entered and never in the way", V.claim(g, 0x16, 0x1234, m, "MUTANT", "R-S1", "limit off") is None and V.claim(g, 0x16, 0x1234, a, "CAR", "R-S1") is None and say(p).startswith("CAL_ID PASS"))
-    open(os.path.join(d, "m.bin"), "wb").write(b"mutant")
-    ok("a mutant is no image for the proof, one that nobody entered neither", "only as a mutant" in say(os.path.join(d, "m.bin")) and "not in the register" in say(__file__))
-    ok("another build number is another pair", V.claim(g, 0x15, 0x1234, sha(b"v53"), "TEST", "x") is None)
-    with open(g, "a") as f:
-      f.write(json.dumps(dict(build=0x16, cal_id=0x1234, image_sha256=b, kind="TEST", cal="by hand", time="t")) + "\n")
-    ok("PLANTED: a clash written into the register by another way: the check finds it for both images", all("looks like" in say(x) for x in (p, q)))
-    for n, t in (("half a line", '{"build": 22, "cal'), ("another build than a number", json.dumps(dict(build="0x16", cal_id=1, image_sha256=a, kind="TEST", cal="", time=""))), ("a short sum", json.dumps(dict(build=22, cal_id=1, image_sha256="ab", kind="TEST", cal="", time="")))):
-      h = os.path.join(d, n + ".jsonl")
-      open(h, "w").write(t + "\n")
-      ok(f"a register with {n}: nothing is built", "is no entry" in said(V.claim, h, 0x16, 1, a, "TEST", "x"))
-    ok("PLANTED: CAL_ID 0x6222, known to earlier host versions: refused for a test and for a car, not for a mutant or another build", all("is taken" in said(V.claim, g, 0x16, 0x6222, sha(b"t"), k, "R-S1") for k in ("TEST", "CAR"))
-       and V.claim(os.path.join(d, "o.jsonl"), 0x16, 0x6222, sha(b"t"), "MUTANT", "x", "y") is None and V.claim(os.path.join(d, "o.jsonl"), 0x15, 0x6222, sha(b"t"), "TEST", "x") is None)
-    o6 = os.path.join(d, "old6222.jsonl")
-    open(o6, "w").write(json.dumps(dict(build=0x16, cal_id=0x6222, image_sha256=a, kind="TEST", cal="x", time="t")) + "\n")
-    ok("  and an older image with it, entered by the scan, does not pass the check", "taken" in V.check(o6, p))
-    h = os.path.join(d, "two.jsonl")
-    with get_context("spawn").Pool(8) as P:
-      o = P.map(one, [(h, 0x16, 7, sha(b"%d" % i), "TEST", "x") for i in range(24)])
-    ok("PLANTED: 24 different images of one pair at the same moment: one is entered", sum(x is None for x in o) == 1 and len(V.rows(h)) == 1)
-    # ---- the builder's own place
-    import build_image as B
-    w = os.path.join(d, "out")
-
-    def emit(img, for_car=False, mutant="", rev6=True, reg=h):
-      s = types.SimpleNamespace(img=img, a=types.SimpleNamespace(for_car=for_car, cal="R-S1", out=w, mutant=mutant, image_register=reg), rev6=rev6, cal_id=0x42, C=types.SimpleNamespace(BUILD_ID=0x16), car_gate=lambda x: None,
-                                map_text=lambda x: "", cal_text=lambda x: "", report_text=lambda *x: "", diff_json=lambda *x: {})
-      n = len(os.listdir(w)) if os.path.isdir(w) else 0
-      try:
-        B.Build.emit(s)
-      except B.BuildError as e:
-        return str(e), len(os.listdir(w)) - n if os.path.isdir(w) else 0
-      return None, len(os.listdir(w)) - n
-    ok("the builder writes the first image", emit(b"one") == (None, 6))
-    x = emit(b"two")
-    ok("PLANTED in the builder: the same CAL_ID with other bytes: refused, no file written, for a car neither", "CAL_ID: openpilot could not tell" in (x[0] or "") and x[1] == 0 and "could not tell" in (emit(b"two", for_car=True)[0] or ""))
-    ok("the builder: a mutant with its reason is written, V5.3 builds do not ask", emit(b"two", mutant="gain off")[0] is None and emit(b"three", rev6=False)[0] is None)
-    with contextlib.redirect_stderr(io.StringIO()) as e:
-      try:
-        B.parse_args(["--v6", "--cave-dir", "x", "--cal", "R-S1", "--out", "x", "--for-car", "--mutant", "x"])
-        z = False
-      except SystemExit:
-        z = "never for a car" in e.getvalue()
-    ok("--mutant with --for-car is refused", z)
-  ok("the real register is untouched", real == (os.path.getsize(V.REGISTER) if os.path.exists(V.REGISTER) else None))
-  bad = [n for n, x in R if not x]
-  for n in bad:
-    print("FAIL ", n)
-  print(f"{len(R) - len(bad)} of {len(R)} pass")
-  sys.exit(bool(bad))
+  unittest.main()
