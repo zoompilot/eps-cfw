@@ -7,10 +7,10 @@
  * Lets stock engage lane keeping sooner after a stop. Region 1 (cave.h); implements spec/engage_seed.py.
  *
  * Stock's LKAS state machine waits in state 3 until its counter 0xFFF85C6E has reached 750 passes before it lets lane
- * keeping engage. When the car has stopped with lane keeping on and moves off again, this file sets that counter once
- * to 750 - seed_n, so that only seed_n passes are left. It does so only if every condition in seed_decide() holds.
- * Stock checks its own conditions right after that on the same pass, and sets the counter back to 0 if one of them
- * fails.
+ * keeping engage. When the car has stopped with lane keeping on and moves off again, this file sets that counter to
+ * 750 - seed_n, so that only seed_n passes are left. It does so only if every condition in seed_decide() holds. Stock
+ * checks its own conditions right after that on the same pass, and sets the counter back to 0 if one of them fails. If
+ * that happens before lane keeping engages, the counter is set again as soon as every condition holds.
  *
  * seed_tick() runs on every pass of the state machine, just before it. entry_engage.S calls it, with the speed word
  * that the state machine is about to get.

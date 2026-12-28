@@ -121,7 +121,8 @@ NOINLINE void stage_v53(const struct tick_in *in) {
  *   word 17      two limits of taper_v6's runaway check: 32..0x7FFF and 70..600
  * The other words are read by nobody. A wrong value in them, or in word 16, is found by the sum at the end of the pass.
  * c6_ok becomes 1 after a clean pass. Any failure, and an impossible c6_ix, clears c6_ok and starts a new pass. The
- * only effect is that the torque limit is not raised; cal_state does not change. */
+ * torque limit is then not raised, and the runaway checks and the warning of taper_v6 are off. Steering goes on;
+ * cal_state does not change. */
 #define C6W(n)  (*(const volatile uint32_t *)(CAL6_ADDR + 4u * (uint32_t)(n)))
 NOINLINE void scrub6(void) {
   uint32_t ix = ST->c6_ix;
