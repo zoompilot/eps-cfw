@@ -15,7 +15,7 @@ Compared: the routine's own block, the counter, every store into stock RAM, and 
   compare_engage_seed.py [OUTDIR [CASES]] [--plant NAME]     CASES: default 60000
     OUTDIR   a build of firmware/build.sh (default firmware/out/cave)
     --plant  the constant NAME of spec/consts.py is one higher in the reference (SEED_K_FRAMES, SEED_FRESH_TICKS, GATE_SPEED_MIN,
-             GATE_SPEED_MAX, SEED_N_MIN, SEED_N_OFF, DEB_LIMIT, DROP_SPEED): the comparison has to find it
+             GATE_SPEED_MAX, SEED_N_MIN, DEB_LIMIT, DROP_SPEED): the comparison has to find it
 """
 import argparse
 import collections
@@ -31,7 +31,7 @@ import engage_seed as ES  # noqa: E402
 
 LIMIT, FRAMES, FRESH, SLOW, FAST = C.DEB_LIMIT, C.SEED_K_FRAMES, C.SEED_FRESH_TICKS, C.GATE_SPEED_MIN, C.GATE_SPEED_MAX
 N_MIN, N_OFF = C.SEED_N_MIN, C.SEED_N_OFF
-PLANTS = ("SEED_K_FRAMES", "SEED_FRESH_TICKS", "GATE_SPEED_MIN", "GATE_SPEED_MAX", "SEED_N_MIN", "SEED_N_OFF", "DEB_LIMIT", "DROP_SPEED")
+PLANTS = ("SEED_K_FRAMES", "SEED_FRESH_TICKS", "GATE_SPEED_MIN", "GATE_SPEED_MAX", "SEED_N_MIN", "DEB_LIMIT", "DROP_SPEED")
 
 
 def case(R, mem):

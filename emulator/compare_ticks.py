@@ -17,7 +17,8 @@ the CAN frames (pair.py). Exit 1 on any difference.
              limit word), rel0 (release step 0 while not steering), request (a torque request cell stays wrong), first_miss (two wrong
              outputs close together)
     --set    the car's assist set, 1 to 10 (default 5)
-    --plant  the reference is changed on purpose in one place (turn, window, limit) and the comparison has to find it
+    --plant  the reference is changed on purpose in one place (turn, window, limit) and the comparison has to find it; window only shows
+             with --focus raise_end, where the safety check it belongs to notes wrong calls
 
 The drives: 0 to 160 km/h, targets beyond the clamp, a wheel that lags, is held or runs off, a hand on the wheel, missed calls. Without
 --clean also damaged state words, limit words, torque request cells, scale and request words and calibration bytes.
