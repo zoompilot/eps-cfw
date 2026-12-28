@@ -24,12 +24,12 @@ Each run starts and ends on a byte that differs from stock. Inside a run, a byte
 stock byte is 0xFF (erased flash; writing 0xFF over 0xFF changes nothing); runs are split at any other unchanged
 byte. So every byte in a patch is either written by this project or 0xFF.
 
-Apply also refuses a run that touches the boot block 0x0000-0x7FFF or lies outside the image.
+Every command refuses a stock image other than KSD5-3210X-C-00. Apply also refuses a run that touches the boot block
+0x0000-0x7FFF or lies outside the image.
 """
 import argparse
 import hashlib
 import json
-import sys
 
 FORMAT = "eps-cfw-patch/1"
 SIZE = 0x60000
@@ -101,7 +101,7 @@ def main():
   x = ap.parse_args()
   stock = open(x.stock, "rb").read()
   if sha(stock) != STOCK_SHA256:
-    print(f"warning: stock sha256 {sha(stock)} is not the KSD5-3210X-C-00 image this project targets", file=sys.stderr)
+    raise SystemExit(f"{x.stock}: sha256 {sha(stock)} is not the stock image KSD5-3210X-C-00 this project is for")
   if x.cmd == "make":
     p = make(stock, open(x.image, "rb").read(), x.label)
     if apply(stock, p) != open(x.image, "rb").read():

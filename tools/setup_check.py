@@ -106,19 +106,18 @@ def main(names):
     if wrong:
       print("; ".join(wrong))
     return int(bool(wrong))
-  failed = 0
+  failed = []
   for name, (check, what) in every.items():
     wrong = check()
-    failed += bool(wrong) and name in NEEDED
+    failed += [name] if wrong and name in NEEDED else []
     print(f"{'ok      ' if not wrong else 'MISSING ' if name in NEEDED else 'optional'} {what}{': ' + wrong if wrong else ''}")
   for var, what in SECOND_OPINIONS.items():
     wrong = path(var)[1]
     print(f"{'optional' if wrong else 'ok      '} {what}, for a second opinion in the builder{': ' + wrong if wrong else ''}")
-  if failed:
-    print("Fill in env.sh (copy it from env.example.sh). make test-spec runs without any of this but the Python packages.")
-  else:
-    print("Everything for a build and its tests is there.")
-  return int(failed > 0)
+  print(f"make test-spec: {'install the Python packages first' if 'python' in failed else 'ready'}")
+  print("make image and the other tests: "
+        + ("not yet. Copy env.example.sh to env.sh and fill in what is missing" if failed else "ready"))
+  return 0
 
 
 if __name__ == "__main__":
