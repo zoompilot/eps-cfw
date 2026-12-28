@@ -51,5 +51,6 @@ you change code, and say what you didn't test.
 | `flash_driver/` | `make test-flash-driver` |
 | Anything, before a commit | `make check-clean` |
 
-`make help` lists all targets. Only `test-spec` works without a stock image: if you have none, say that the rest wasn't
-run. The unchanged tree builds the sha256 in the [README](README.md). A pure cleanup has to give the same one.
+`make help` lists all targets. Without a stock image only `test-spec` and `test-flash-driver` run, the second without
+its simulator: say that the rest wasn't run. The unchanged tree builds the sha256 in the [README](README.md). A pure
+cleanup has to give the same one.
