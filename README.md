@@ -9,10 +9,11 @@ See the LICENSE.md file in the root directory for more details.
 
 Angle steering on the stock Mazda KSD5 EPS (CX-5 2022-2025, and any Mazda with the same unit), for [zoompilot](https://github.com/zoompilot/zoompilot).
 
-It's Mazda's firmware plus a patch. openpilot sends a target angle, and our controller inside the EPS tracks it at 250 Hz.
-Mazda's own code still drives the motor. Without angle commands, Mazda's lane keep works as usual.
+It's Mazda's firmware plus a patch. openpilot sends a target angle, and our controller inside the EPS tracks it at 250
+Hz. Mazda's own code still drives the motor. Without angle commands, Mazda's lane keep works as usual.
 
-**[How it works, with diagrams (PDF)](docs/eps_angle_overview.pdf)**: control loop, torque, safety checks, CAN, flash map.
+**[How it works, with diagrams](docs/how-it-works.md)**: control loop, torque, your hand, flash map.
+**[What protects the driver](docs/safety.md)**: every check, and what isn't covered.
 
 > **Experimental.** A bad flash can leave you without power steering.
 > No warranty, your risk. Not affiliated with Mazda.
@@ -39,7 +40,7 @@ a7cb3861d8477bf17005695272feeb0a875b9ddba7be82d2e68b6358f7d6528c
 ```
 
 There's no Mazda code in this repo. You build from your own backup, or let zoompilot's flasher do it on the device.
-`python3 tools/check_clean.py "$EPS_STOCK_IMAGE"` checks that no file here holds 16 bytes in a row of the stock image.
+`make check-clean` checks that no file here holds 16 bytes in a row of the stock image.
 
 ## Build
 
@@ -48,9 +49,8 @@ Copy `env.example.sh` to `env.sh`, fill in the paths, then:
 
 ```
 . ./env.sh
-export V6=1 EPS_SPEC_DIR=$PWD/spec60
-firmware/build.sh cave firmware/out/cave60
-python3 builder/build_m1.py --v6 --test --cave-dir firmware/out/cave60 --cal R-S1 --letter D --out builder/out/v6
+make setup-check    # is everything there?
+make image
 ```
 
 You should get exactly this image (V6, BUILD `0x16`, CAL_ID `0x3FB6`):
@@ -59,24 +59,33 @@ You should get exactly this image (V6, BUILD `0x16`, CAL_ID `0x3FB6`):
 59f571e2d2d318f991e5ac56a5ca1f1a32407a431219e69ab7037013b41945d7
 ```
 
-This command makes a test build. The image has not been in a car. The image of 2026-12-24 (`19393dc8`, CAL_ID `0x1A15`), raised on assist
-setting 5 alone, is the one that has.
+This makes a test build. The image has not been in a car. The image of 2026-12-24 (`19393dc8`, CAL_ID `0x1A15`), raised
+on assist setting 5 alone, is the one that has.
+
+[Build, test and flash](docs/build-and-flash.md) has the details, and how to get back to stock.
 
 ## Test
 
-In the same shell:
-
 ```
-(cd spec60 && python3 -m pytest -n 10 tests)
-(cd builder && WP7_V6_CAVE_DIR=$PWD/../firmware/out/cave60 python3 -m pytest test_build_m1_v6.py test_v6_layout.py)
-python3 firmware/emu/v6_output_check.py firmware/out/cave60      # output check against the spec
-python3 firmware/emu/v6_pair.py firmware/out/cave60 1 30 3000    # whole controller against the spec, tick by tick
+make test-spec      # the control law alone, needs no stock backup
+make test           # everything: builder, flash driver, and the compiled code against the spec, tick by tick
 ```
 
-## More
+## Where things are
 
-- `spec30/protocol_m1.md`: the CAN protocol
-- `spec60/`: the control spec, as a reference model with tests
-- `DECISIONS.md`: why it's built this way
+| Folder | What's in it |
+|---|---|
+| `firmware/` | Our code for the EPS, in C, and its build |
+| `spec/` | The control law as a Python model, with tests. The C is checked against it |
+| `builder/` | Puts our code into your stock image and checks the result |
+| `emulator/` | Runs the compiled code in an emulator of the EPS's processor |
+| `flash_driver/` | The small program that writes the flash |
+| `tools/` | Patch files, and the search for stock bytes |
+| `docs/` | [How it works](docs/how-it-works.md), [CAN protocol](docs/protocol.md), [safety](docs/safety.md), [why it's built this way](docs/decisions.md), [build and flash](docs/build-and-flash.md), [glossary](docs/glossary.md) |
+
+Older versions are tags: `v5.2-64d140e7`, `v6-19393dc8` (the image that has been in a car) and `v6-59f571e2` (this
+image, in the old layout of the repo).
+
+Want to change something? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 MIT, see `LICENSE.md`.
