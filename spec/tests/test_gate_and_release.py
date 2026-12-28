@@ -11,7 +11,7 @@ import random
 import numpy as np
 import pytest
 
-from helpers import A, C, HIGH, NAMES, STEER, HeldWheel, Model, cal_of, set_state
+from helpers import C, HIGH, NAMES, STEER, HeldWheel, Model, cal_of, set_state
 
 
 def step_of(g, units):

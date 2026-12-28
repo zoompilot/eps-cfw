@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 import tables as T
-from helpers import A, C, HIGH, NAMES, SPEEDS, Model, blobs, cal_of, ceiling, set_state
+from helpers import C, HIGH, NAMES, SPEEDS, Model, blobs, cal_of, ceiling, set_state
 
 
 # ---- stock's table and the raised one -------------------------------------------------------------------------------

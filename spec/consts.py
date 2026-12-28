@@ -29,7 +29,6 @@ Units:
   ticks          4 ms. 250 ticks are one second.
 """
 import hashlib
-import math
 import os
 import struct
 

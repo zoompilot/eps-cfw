@@ -12,7 +12,7 @@ import random
 
 import pytest
 
-from helpers import A, C, HIGH, STEER, IdealWheel, Model, set_state
+from helpers import A, C, STEER, IdealWheel, Model, set_state
 
 S32_MIN, S32_MAX = -(1 << 31), (1 << 31) - 1
 

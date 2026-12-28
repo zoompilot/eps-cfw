@@ -7,7 +7,6 @@ See the LICENSE.md file in the root directory for more details.
 The slew monitor in front of the slot (slew_ok, slew_ok_v6): the step it allows, and its own look at the envelope.
 """
 import json
-import os
 import random
 import struct
 
