@@ -11,6 +11,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import struct
 import unittest
@@ -119,18 +120,85 @@ class Spec(F.ImageTest):
                                 ("over region 1", "4.7", 0x4EE00, None),
                                 ("4 bytes lower", "4.21", C.CAL_ADDR - 4, "CAL_ADDR")):
       with self.subTest(what), mock.patch.multiple(C, CAL_ADDR=at, CAVE_REGIONS=((first, at), *C.CAVE_REGIONS[1:])):
-        self.refuse(cid, contains=text)
+        with mock.patch.object(CR, "MAIN_CAL_ADDR", at, create=True):       # cave_regions.py moved alike
+          self.refuse(cid, contains=text)
+
+  def spec_copy(self, name, added=""):
+    """A copy of the spec folder, with lines added to consts.py."""
+    folder = os.path.join(self.folder, name)
+    shutil.copytree(F.SPEC, folder, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    if added:
+      self.add_line(folder, "consts.py", added)
+    return folder
+
+  def add_line(self, folder, file, text="# one more line"):
+    with open(os.path.join(folder, file), "a") as f:
+      f.write(text + "\n")
 
   def test_spec_folder(self):
-    """A folder that lacks a file, and one whose consts.py is not the one the firmware was built from."""
-    folder = os.path.join(self.folder, "spec")
-    shutil.copytree(F.SPEC, folder, ignore=shutil.ignore_patterns("__pycache__", "tests"))
-    with open(os.path.join(folder, "consts.py"), "a") as f:
-      f.write("# one more line\n")
+    """A file that is missing, and one that is not the one the firmware was built from: each file the spec's hash covers."""
+    for k, file in enumerate(getattr(self.C, "SPEC_FILES", ("consts.py",))):
+      with self.subTest(file), F.other_spec():
+        folder = self.spec_copy(f"spec{k}")
+        self.add_line(folder, file, "" if file.endswith(".json") else "# one more line")
+        self.refuse("4.20", "--spec", folder, contains="builder")
     with F.other_spec():
-      self.refuse("4.20", "--spec", folder, contains="builder")
       os.remove(os.path.join(folder, "engage_seed.py"))
       self.refuse("0.1", "--spec", folder, contains="engage_seed.py")
+
+  # What a spec of several files adds to consts.py.
+  SEVERAL_FILES = """
+SPEC_FILES = ("consts.py", "limits.py")
+def spec_sha256():
+  import hashlib, os
+  folder = os.path.dirname(os.path.abspath(__file__))
+  return hashlib.sha256(b"".join(open(os.path.join(folder, f), "rb").read() for f in SPEC_FILES)).hexdigest()
+"""
+
+  def test_spec_of_several_files(self):
+    """The builder takes consts.spec_sha256(). A change in a file other than consts.py is refused like one in consts.py."""
+    folder, cave = self.spec_copy("spec", self.SEVERAL_FILES), self.cave()
+    self.add_line(folder, "limits.py")
+    header = cave.read("src/gen_consts.h").decode()
+
+    def compare():
+      """Check 4.20 with the spec folder as it is now."""
+      with F.other_spec():
+        b = B.Build(B.parse_args(self.args("--spec", folder, "--cave-dir", cave.folder)), F.quiet)
+        b.load_spec()
+        b.cave_provenance()
+        return b
+
+    def firmware_says(text):
+      cave.write("src/gen_consts.h", re.sub(r"\S+ sha256 [0-9a-f]{64}", text, header).encode())
+    names = ("consts.py", "limits.py")
+    whole = sha(b"".join(F.read(folder, f) for f in names))
+    for label in ("consts.py", "spec"):
+      firmware_says(f"{label} sha256 {whole}")
+      b = compare()
+      self.assertEqual((b.consts_sha, b.cave_consts_sha), (whole, whole))
+      self.assertEqual({f: b.spec_files[f] for f in names}, {f: sha(F.read(folder, f)) for f in names})
+      self.assertTrue({"reference_model.py", "engage_seed.py", "confirmed_cals.py"} <= set(b.spec_files))
+      b.elf_sha = b.cal_id = b.cave_sha = b.cal_blob = b""
+      self.assertEqual(b.stamp_fields("")["consts_sha256"], whole)
+    for text in (f"consts.py sha256 {sha(F.read(folder, 'consts.py'))}", f"spec sha256 {whole[:-1]}", "",
+                 f"spec sha256 {whole} consts.py sha256 {sha(b'')}"):
+      with self.subTest(header=text), self.assertRaisesRegex(B.BuildError, "^4.20 "):
+        firmware_says(text)
+        compare()
+    firmware_says(f"spec sha256 {whole}")
+    self.add_line(folder, "limits.py")
+    with self.assertRaisesRegex(B.BuildError, "^4.20 "):
+      compare()
+    os.remove(os.path.join(folder, "limits.py"))
+    with self.assertRaisesRegex((B.BuildError, OSError), "limits.py"):
+      compare()
+    for k, half in enumerate(("SPEC_FILES = None", "spec_sha256 = None", "SPEC_FILES = ('limits.py',)",
+                              "spec_sha256 = lambda: 'x'")):
+      folder = self.spec_copy(f"half{k}", self.SEVERAL_FILES + half)
+      self.add_line(folder, "limits.py")
+      with self.subTest(half), self.assertRaisesRegex(B.BuildError, "^0.1 spec: "):
+        compare()
 
 
 class CompiledCode(F.ImageTest):

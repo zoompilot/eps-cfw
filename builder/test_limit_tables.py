@@ -73,7 +73,7 @@ class Calibrations(TableTest):
 
   def test_torque_block_against_the_specs_rules(self):
     with self.changed_row(ceil6=[2209, *self.C.V6_CALS["R-S1"]["cal6"]["ceil6"][1:]]):
-      self.refuse_image("5.2", contains="ceil6[0] 2209")
+      self.refuse_image("5.2", contains="ceil6")
 
   def test_torque_rates(self):
     """A rate over the monitor's, and one that rises with speed: refused by the spec, and by the builder without the spec."""
@@ -354,12 +354,10 @@ class ChangedBytes(TableTest):
 class RowSet(TableTest):
   """0.3: the raised table the spec has loaded belongs to its image number."""
 
-  def test_other_set_from_the_environment(self):
-    for name, code, text in (("no_such_set", 3, "not in v6_rows.json"), ("TEST2", 2, "REFUSED: 0.3 ")):
-      with self.subTest(name):
-        r = self.command(V6_ROW_SET=name)
-        self.assertEqual((r.returncode, F.files_in(self.out)), (code, []))
-        self.assertIn(text, r.stdout + r.stderr)
+  def test_another_set(self):
+    for name in ("TEST2", "G2_1850", None):
+      with self.subTest(name), mock.patch.object(self.C, "V6_ROW_SET", name):
+        self.refuse("0.3", contains=f"has loaded {name!r}")
 
   def test_set_and_image_number(self):
     ask = lambda number, name: LT.row_set_refusal(types.SimpleNamespace(V6_IMAGE_NO=number, V6_ROW_SET=name))

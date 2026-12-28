@@ -17,6 +17,7 @@ import car_gate as G
 import image_fixtures as F
 import image_values as IV
 import release_list
+import spec_hash
 from image_fixtures import B, CR, needs_all_inputs, sha
 from stock_image import SWID_AT, SWID_NEW, SWID_OLD
 
@@ -86,7 +87,7 @@ class Gate(F.ImageTest):
     b = b or self.b
     stamp = {"format": "zoompilot-eps-m1-proof-stamp/2", "cave_bin_sha256": b.cave_sha, "cave_elf_sha256": b.elf_sha,
              "build_id": self.C.BUILD_ID, "cal_version": self.C.CAL_VERSION, "layout_version": self.C.LAYOUT_VERSION,
-             "consts_sha256": sha(F.read(F.SPEC, "consts.py")),
+             "consts_sha256": spec_hash.spec_hashes(F.SPEC, self.C)[0],
              "confirmed_cals_sha256": sha(F.read(F.SPEC, "confirmed_cals.py")),
              "spec_dir": "spec", "cal_name": "R-S1", "cal_id": b.cal_id, "cal_block_sha256": sha(b.cal_blob),
              "image_sha256": b.image_sha}

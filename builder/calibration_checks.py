@@ -168,7 +168,7 @@ class CalibrationChecks:
   def check_confirmed(self):
     """5.9: a car build needs a calibration that spec/confirmed_cals.py holds by name, with exactly the spec's fields and
     each value equal in the calibration and in the bytes. This comparison does not use consts.car_refusals. The generated
-    rows (angle, jump, rate) are not in it: they come from consts.py, whose sha256 the proof stamp names. A test build
+    rows (angle, jump, rate) are not in it: they come from the spec, whose sha256 the proof stamp names. A test build
     only reports the result."""
     C, CC, name = self.C, self.CC, self.a.cal
     ref, bad = CC.CONFIRMED.get(name), []

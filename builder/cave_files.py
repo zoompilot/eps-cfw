@@ -17,6 +17,7 @@ import struct
 import sh2a_scan as S
 from check_log import sha
 from seals import SUM
+from spec_hash import hash_in_header
 from stock_image import CAVE_FLASH_END, CR, TAIL_FUNCTION, TAIL_SECTION
 
 SHF_ALLOC, SHF_EXECINSTR, SHT_PROGBITS, EM_SH = 2, 4, 1, 42
@@ -378,7 +379,7 @@ class CaveFiles:
 
   # ---- which spec the firmware was generated from ------------------------------------------------------------------
   def cave_provenance(self):
-    """4.20, 4.21: the firmware build writes the sha256 of the consts.py it used, and the constants it took from it, into
+    """4.20, 4.21: the firmware build writes the sha256 of the spec it used, and the constants it took from it, into
     src/gen_consts.h. Both must be those of the spec this build loads."""
     C = self.C
     places = [os.path.join(self.a.cave_dir, *p, "gen_consts.h") for p in (("src",), ())]
@@ -386,12 +387,11 @@ class CaveFiles:
     if path is None:
       self.fail("4.20", "the firmware build records its spec (src/gen_consts.h)", f"none of {places}")
     header = open(path).read()
-    m = re.search(r"consts\.py sha256 ([0-9a-f]{64})", header)
     folder = re.search(r"spec dir (\S+)", header)
-    self.cave_consts_sha = m.group(1) if m else None
+    self.cave_consts_sha = hash_in_header(header)
     self.cave_spec_dir = os.path.basename(folder.group(1)) if folder else None
     self.need(self.cave_consts_sha == self.consts_sha, "4.20",
-              "the firmware was built from the spec loaded here (sha256 of consts.py)",
+              "the firmware was built from the spec loaded here (its sha256)",
               lambda: f"firmware {self.cave_spec_dir} {self.cave_consts_sha}, "
                       f"builder {self.spec_label} {self.consts_sha}",
               self.consts_sha)

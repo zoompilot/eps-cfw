@@ -68,7 +68,7 @@ class Reports:
     return stem, h
 
   def spec_line(self):
-    return (f"spec {self.spec_label}, consts.py sha256 {self.consts_sha}; cave made from {self.cave_spec_dir}, consts.py "
+    return (f"spec {self.spec_label}, sha256 {self.consts_sha}; cave made from {self.cave_spec_dir}, "
             f"sha256 {self.cave_consts_sha}")
 
   def refusal_text(self):

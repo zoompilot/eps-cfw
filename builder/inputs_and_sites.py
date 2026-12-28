@@ -15,13 +15,12 @@ import limit_tables as LT
 import sh2a_scan as S
 from check_log import BuildError, sha
 from seals import CRC_A, CRC_B, KEY, KEY_HI, KEY_LO, SUM, crc_residue_ok, crc_word, sum16
+from spec_hash import MODULES, OPTIONAL_MODULES, spec_hashes
 from stock_image import (CAVE_FLASH_END, CAVE_GAP_LO, CR, HOOK_INSN, HOOK_INSN_BYTES, HOOK_LIT, INIT_BYTE, LKAS_OUTPUT,
                          RAM_BLOCK, SEED_INSN_BYTES, SIZE, STOCK_SHA256, SWID_AT, SWID_NEW, SWID_OLD, TXID_LIT,
                          TXID_READER, TXID_TABLE, f188_string)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SPEC_FILES = ("consts.py", "reference_model.py", "engage_seed.py", "confirmed_cals.py")
-OPTIONAL_SPEC_FILES = ("calibration.py",)
 SPEC_NAMES = ("SEED_HOOK_LITERAL", "SEED_HOOK_STOCK", "SEED_CALL_SITE", "SEED_BASE", "SEED_SIZE", "DEB_CTR",
               "ALLOWED_SEED_STOCK_WRITES", "STOCK_BYTES_CHANGED", "PINNED_STOCK_WORDS", "DEB_LIMIT", "DEB_LIMIT_ROM",
               "TX_ID_SITE", "V6_CALS", "v6_cal", "v6_blobs", "serialise_cal", "serialise_cal53", "serialise_cal6")
@@ -42,16 +41,16 @@ class InputsAndSites:
     """Import the spec folder's modules. The build is refused (0.1 to 0.3) if a file or name is missing, if the spec and
     firmware/cave_regions.py place a region differently, or if the raised torque table is not the one pinned here."""
     spec = os.path.abspath(self.a.spec)
-    for f in SPEC_FILES:
+    for f in MODULES:
       if not os.path.isfile(os.path.join(spec, f)):
         raise BuildError(f"0.1 spec folder {spec} lacks {f}")
     # A process may have imported another spec folder before (the tests do): make sure exactly this one is used.
-    for mod in [os.path.splitext(f)[0] for f in SPEC_FILES + OPTIONAL_SPEC_FILES]:
-      m = sys.modules.get(mod)
-      if m is not None and os.path.dirname(os.path.abspath(m.__file__)) != spec:
-        old = os.path.dirname(os.path.abspath(m.__file__))
-        sys.path[:] = [p for p in sys.path if os.path.abspath(p) != old]
-        del sys.modules[mod]
+    folder = lambda m: os.path.dirname(os.path.abspath(getattr(m, "__file__", None) or os.sep))
+    names = [os.path.splitext(f)[0] for f in MODULES + OPTIONAL_MODULES]
+    others = {folder(sys.modules[n]) for n in names if n in sys.modules} - {spec}
+    sys.path[:] = [p for p in sys.path if os.path.abspath(p) not in others]
+    for name in [n for n, m in sys.modules.items() if folder(m) in others]:
+      del sys.modules[name]
     if spec in sys.path:
       sys.path.remove(spec)
     sys.path.insert(0, spec)
@@ -81,10 +80,8 @@ class InputsAndSites:
     self.variant = self.protected = None       # step 5 sets both: they depend on the calibration
     self.spec_dir = spec
     self.spec_label = os.path.relpath(spec, ROOT) if spec.startswith(ROOT + os.sep) else spec
-    present = SPEC_FILES + tuple(f for f in OPTIONAL_SPEC_FILES if os.path.isfile(os.path.join(spec, f)))
-    self.spec_files = {f: sha(open(os.path.join(spec, f), "rb").read()) for f in present}
-    self.consts_sha = self.spec_files["consts.py"]
-    self.log(f"spec {self.spec_label}, consts.py sha256 {self.consts_sha}")
+    self.consts_sha, self.spec_files = spec_hashes(spec, C)
+    self.log(f"spec {self.spec_label}, sha256 {self.consts_sha}")
     self.log(f"  main calibration {C.CAL_ADDR:#x} (version {C.CAL_VERSION}, {C.CAL_LENGTH} bytes), "
              f"build id {C.BUILD_ID:#04x}, "
              f"layout {C.LAYOUT_VERSION}")

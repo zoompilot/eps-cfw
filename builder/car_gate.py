@@ -111,7 +111,7 @@ class CarGate:
     C = self.C
     return {"format": STAMP_FORMAT, "cave_bin_sha256": self.cave_sha, "cave_elf_sha256": self.elf_sha,
             "build_id": C.BUILD_ID, "cal_version": C.CAL_VERSION, "layout_version": C.LAYOUT_VERSION,
-            "consts_sha256": self.spec_files["consts.py"], "confirmed_cals_sha256": self.spec_files["confirmed_cals.py"],
+            "consts_sha256": self.consts_sha, "confirmed_cals_sha256": self.spec_files["confirmed_cals.py"],
             "spec_dir": self.spec_label, "cal_name": self.a.cal, "cal_id": self.cal_id,
             "cal_block_sha256": sha(self.cal_blob), "image_sha256": image_sha}
 

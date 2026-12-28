@@ -92,15 +92,14 @@ def table_bytes(axis, vals):
 
 
 def row_set_refusal(C):
-  """0.3: why the raised table the spec has loaded is not the one meant for its image number, or None. The spec takes the set
-  from the environment (V6_ROW_SET) or from the default in v6_rows.json, so a build could start with another one."""
+  """0.3: why the raised table the spec has loaded (consts.V6_ROW_SET names it) is not the one meant for its image number, or
+  None. Each value is pinned further on. This refuses a wrong set by its name, before anything is built with it."""
   name, number = getattr(C, "V6_ROW_SET", None), getattr(C, "V6_IMAGE_NO", None)
   want = ROW_SET_OF_IMAGE.get(number)
   if want is None:
     return f"no set is named for image number {number} (limit_tables.ROW_SET_OF_IMAGE has {sorted(ROW_SET_OF_IMAGE)})"
   if name != want:
-    return (f"the spec has loaded {name!r}, image number {number} needs {want!r} (V6_ROW_SET, "
-            f"or the default in v6_rows.json)")
+    return f"the spec has loaded {name!r}, image number {number} needs {want!r} (consts.V6_ROW_SET)"
   if want != ROW_SET_PINNED:
     return f"image number {number} needs {want!r}, but limit_tables holds the values of {ROW_SET_PINNED!r}"
   return None

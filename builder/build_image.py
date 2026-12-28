@@ -109,7 +109,8 @@ E.1c  The spec allows the image in a car: consts.v6_for_car and consts.v6_over_o
 E.2   A proof stamp (--proof-stamp FILE, JSON):
         format               "{STAMP_FORMAT}"
         cave_bin_sha256, cave_elf_sha256             the compiled code
-        build_id, cal_version, layout_version, consts_sha256, confirmed_cals_sha256, spec_dir      the spec
+        build_id, cal_version, layout_version, spec_dir, confirmed_cals_sha256                     the spec
+        consts_sha256        the sha256 that stands for the spec (spec_hash.py)
         cal_name, cal_id, cal_block_sha256           the calibration
         image_sha256         the image that was tested. A test build and a car build of one calibration have the same bytes
         release_list         the image's rows, as listed in release_list.py
