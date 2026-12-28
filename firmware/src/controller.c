@@ -304,12 +304,6 @@ NOINLINE void tx_restart(void) {
 
 /* =============================================================================== start and calibration check === */
 
-#if defined(TK_COUNT_V52) || !defined(TC_BAND_A_V52_INIT)
-NOINLINE int32_t tk_count(void) {
-  int32_t t = ST->tk;
-  return ((t ^ ST->tk_cmp) == 0xFF && t <= TC_TRIPS_MAX) ? t : TC_TRIPS_MAX;
-}
-#else
 /* How many TRACK_FAULTs this power cycle has had: 0, 1, or TC_TRIPS_MAX (then we never arm again). tk and tk_cmp are
  * the count and its complement in the last word of the state block, which stage_magic does not clear. A broken pair
  * counts as TC_TRIPS_MAX.
@@ -325,7 +319,6 @@ NOINLINE int32_t tk_count(void) {
     default: return TC_TRIPS_MAX;
   }
 }
-#endif
 
 NOINLINE void stage_magic(void) {
   if (ST->magic == STATE_MAGIC) return;
@@ -1060,10 +1053,6 @@ static inline __attribute__((always_inline)) int32_t stage_assist(const struct t
 
 /* The two tables below are in the code, not in the calibration. interp_floor takes an offset from CAL_ADDR, so TC_TAB
  * gives it the distance from there (the subtraction wraps). */
-#if defined(TK_COUNT_V52) && defined(TC_BAND_A_V52_INIT)
-#undef TC_BAND_A_INIT
-#define TC_BAND_A_INIT TC_BAND_A_V52_INIT
-#endif
 static const int32_t TC_BAND_T[N_SPD] = TC_BAND_A_INIT, TC_STALL_T[N_SPD] = TC_STALL_A_INIT;
 #define TC_TAB(t) ((uint32_t)(t) - (uint32_t)CAL_ADDR)
 

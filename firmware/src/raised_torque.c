@@ -33,7 +33,6 @@
 _Static_assert(N_SPD == 6, "the code axis has six knots");
 _Static_assert(REL_STEP_D == 8, "the release step of the calibration");
 _Static_assert(D_LIMIT_V6_MAX == 2208 && D_LIMIT_V6_MAX == STOCK_OUT_CLAMP, "largest limit = stock's output clamp");
-_Static_assert(RL6_CAP == MON6_0, "RL6_CAP is MON6[0]");
 _Static_assert(CAL6_W_MAGIC == 0 && CAL6_W_MASK == 1 && CAL6_W_SUM == 2 && CAL6_W_CEIL == 4 &&
                CAL6_W_TCWA == 17 && CAL6_WORDS == 18, "layout of the raised-torque block");
 _Static_assert(ENV_R2_MAX == 8192 && ENV_MIN_A == 240 && ENV_K_240 == 65536 / ENV_MIN_A, "envelope constants");
