@@ -1,0 +1,26 @@
+# The tests that need no stock image. Everything else needs a backup of the stock firmware and runs on a developer's machine with `make test`.
+# The compiler step is left out on purpose: the build wants exactly sh-elf gcc 15.2.0 and binutils 2.45.1, which would have to be compiled
+# here first, and nothing could then be tested with the result, because the emulator tests need the stock image too.
+name: tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install pytest pytest-xdist numpy
+      - name: every Python file compiles
+        run: python3 -m compileall -q builder emulator firmware flash_driver spec tools
+      - run: make test-spec
+      - run: make test-flash-driver
+      - name: builder tests (those that need the stock image are skipped)
+        run: python3 -m pytest -q -rs builder
