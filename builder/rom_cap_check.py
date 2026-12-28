@@ -5,7 +5,7 @@ This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 """rom_cap_check.py : the builder's own check of the highest torque in the finished image's table (REVIEW 11.191, 11.192, 11.195). Raised variant only.
-Written separately from v6_rom.py's checks and sharing no code with them, so that one catches the other.
+Written separately from limit_tables.py's checks and sharing no code with them, so that one catches the other.
 
   rom_cap_errors(image) -> list of texts, empty when both copies of the table keep both limits
   planted_cases(image)  -> [(name, image, must_refuse)]: the builder runs them on every raised build and stops if one is judged wrongly

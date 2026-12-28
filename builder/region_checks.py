@@ -31,7 +31,7 @@ Two groups of pure functions, each returning [(check id, name, "PASS" / "FAIL" /
 CLI: region_checks.py --image IMG [--cave-dir DIR] [--spec DIR] [--stock IMG] [--listing TXT] [--datarefs TSV]
 runs both groups against a finished image (sites derived from cave2.bin) and exits 1 on any FAIL. Stdlib only.
 V6: [--variant K|R] judges a V6 image (consts.set_rev6(True), cave3.bin from --cave-dir, 7.5b / 7.17 against
-v6_rom's pinned list of the variant, plus v6_rom's 7.17 and 7.10); a spec declaring region 3 without --variant, or
+limit_tables's pinned list of the variant, plus limit_tables's 7.17 and 7.10); a spec declaring region 3 without --variant, or
 --variant without region 3 or cave3.bin, is refused (exit 2), never judged as two regions. A V6 image also has region 1's
 tail (cave1t.bin at cave_regions.R1T_ORG, 7.4b and 7.7t), and [--letter D] is the part number's letter it was built with.
 """
@@ -55,7 +55,7 @@ SUM_RANGE = (0x0C000, 0x5FF80)
 CRC_RANGE = (0x0C000, 0x1FFE0)
 NEAR = 0x1000                      # 3.13L: data-pointer bases this close to region 2 are listed and pinned
 R1_SITES = ("cave code", "cave rodata")
-TAIL_SITE = "cave tail"            # V6: region 1's tail (v6_rom.TAIL_SITE; place and bound cave_regions.R1T_ORG, R1T_END)
+TAIL_SITE = "cave tail"            # V6: region 1's tail (limit_tables.TAIL_SITE; place and bound cave_regions.R1T_ORG, R1T_END)
 R2_SITES = ("cave code 2", "cave rodata 2")
 CAL2_SITE = "calibration 53"       # the region-2 calibration block (consts.CAL53_ADDR, CAL53_LENGTH)
 REV33_BUILD = 0x15                 # BUILD_ID of revision 3.3: CAVE_REGIONS must be declared
@@ -899,7 +899,7 @@ def check_717(st, img, C, sites, extra_changed=()):
                   for i in changed_out)
     spec_sites = sorted(set(spec_sites) | (declared_site_starts(sites, extra_changed) if sites is not None else
                                            {a for a, _ in extra_changed}))
-    # V6: the declared list is exact: every declared byte changed (v6_rom.changed_runs gives the list)
+    # V6: the declared list is exact: every declared byte changed (limit_tables.changed_runs gives the list)
     left = [a + k for a, n in extra_changed for k in range(n) if img[a + k] == st[a + k]]
   if sites is not None:
     outside_w = sorted({s[0]: s[1] for s in sites if not inw(s[1]) and s[3] != s[4]}.values())
@@ -942,8 +942,8 @@ def main(argv=None):
   ap.add_argument("--datarefs", default=os.environ.get("EPS_DATAREFS") or None)
   ap.add_argument("--variant", choices=("K", "R"), default=None,   # V6
                   help="V6: the image's ROM variant (consts.set_rev6(True); region 3 from cave3.bin; 7.17 against "
-                  "v6_rom's pinned list of the variant). Required when the spec declares region 3")
-  ap.add_argument("--letter", default="C", help="V6: the letter of the part number the image was built with (build_m1.py --letter)")
+                  "limit_tables's pinned list of the variant). Required when the spec declares region 3")
+  ap.add_argument("--letter", default="C", help="V6: the letter of the part number the image was built with (build_image.py --letter)")
   a = ap.parse_args(argv)
   if a.letter != "C" and a.variant is None:
     ap.error("--letter is V6's (--variant)")
@@ -969,7 +969,7 @@ def main(argv=None):
             f"cave3.bin {p3})")
       return 2
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import v6_rom as V6R
+    import limit_tables as V6R
     cave3 = open(p3, "rb").read()
     pt = os.path.join(a.cave_dir, "cave1t.bin")
     if not os.path.isfile(pt):

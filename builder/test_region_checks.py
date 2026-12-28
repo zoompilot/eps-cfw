@@ -31,7 +31,7 @@ sys.path.insert(0, HERE)
 import region_checks as RC  # noqa: E402
 import sh2a_scan as S  # noqa: E402
 
-V52_IMAGE = os.environ.get("V52_IMAGE", "")                      # V5.2's image, built by build_m1.py --test
+V52_IMAGE = os.environ.get("V52_IMAGE", "")                      # V5.2's image, built by build_image.py --test
 V52_SPEC = os.environ.get("V52_SPEC", os.path.join(os.path.dirname(HERE), "spec30"))
 STOCK = os.environ.get("EPS_STOCK_IMAGE", "")
 LISTING = os.environ.get("EPS_LISTING") or None
@@ -438,15 +438,15 @@ class CrossRegion(unittest.TestCase):
 
 
 # ---- V6: region 3 (0x5749E-0x57BFF) and the variant-R stock changes ------------------------------------------------
-# V6_IMAGE: a V6 test image from builder/build_m1.py --v6 (variant R, R-S1); V6_CAVE: its cave build; V6_SPEC:
+# V6_IMAGE: a V6 test image from builder/build_image.py --v6 (variant R, R-S1); V6_CAVE: its cave build; V6_SPEC:
 # the spec it was built from (V6 is switched on here with consts.set_rev6(True)).
 V6_IMAGE = os.environ.get("V6_IMAGE", "")
 V6_CAVE = os.environ.get("V6_CAVE", "")
-V6_SPEC = os.environ.get("V6_SPEC") or os.path.join(os.path.dirname(HERE), "spec60")
+V6_SPEC = os.environ.get("V6_SPEC") or os.path.join(os.path.dirname(HERE), "spec")
 _WHY6 = (_WHY or (None if V6_IMAGE and os.path.isfile(V6_IMAGE) and os.path.isfile(os.path.join(V6_CAVE, "cave3.bin"))
                   else "set V6_IMAGE (a variant-R V6 test image) and V6_CAVE (its cave build)"))
 needs_v6 = unittest.skipIf(_WHY6 is not None, _WHY6 or "")
-import v6_rom as V6R  # noqa: E402  V6: the pinned per-variant list (one definition)
+import limit_tables as V6R  # noqa: E402  V6: the pinned per-variant list (one definition)
 LET = V6R.LETTER_STOCK                                # the part number's letter of the image under test ('D' on the car's), read from it
 if _WHY6 is None:
   with open(V6_IMAGE, "rb") as _f:
@@ -596,7 +596,7 @@ class Region3(unittest.TestCase):
 
   def test_717_variant_r_list_is_exact(self):
     # V6: the declared list is exact: a byte outside it (the last knot, inside D01's span) and a listed
-    # byte left stock each fail 7.17 (and v6_rom's per-variant 7.17); the image judged as K fails both as well
+    # byte left stock each fail 7.17 (and limit_tables's per-variant 7.17); the image judged as K fails both as well
     st, img, C, _, _ = data6()
     wins = RC.cave_windows(C)
     self.assertEqual(V6R.check_717v(st, img, "R", wins, C, letter=LET)[0][2], "PASS")
@@ -621,7 +621,7 @@ class Region3(unittest.TestCase):
   # ---- V6 package E3: pure checks on the finished image (no build) --------------------------------------------------
   def table_image(self, vals):
     """The finished image with another ROM table in both spans, re-sealed, and the builder's sites outside the caves."""
-    import build_m1 as B
+    import build_image as B
     st, img, C, _, _ = data6()
     b = bytearray(img)
     b[V6R.APP_AXIS:V6R.APP_END] = b[V6R.MON_AXIS:V6R.MON_END] = V6R.table_bytes(tuple(C.ROM_R_AXIS), vals)

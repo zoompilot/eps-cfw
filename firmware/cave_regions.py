@@ -49,7 +49,7 @@ R1_WINDOW = (0x4BAB1, 0x50000)        # erased stock run of region 1 (0x4BAB0 is
 R2_WINDOW = (0x5B1CC, 0x5C000)        # erased stock run of region 2: stock code ends 0x5B1CB and resumes 0x5C000
 # D19: V6 has the enable block (cal53) at 0x5BFE4, the last address that leaves a 16-byte guard before stock code at 0x5C000; V5.3 keeps 0x5BF00.
 # V6=1 in the environment decides, as it does in consts.py; layout() refuses a spec that says otherwise.
-R2_ORG, R2_END = (0x5B1DC, 0x5BFE4) if os.environ.get("V6") == "1" else (0x5B200, 0x5BF00)     # region 2 code + rodata, [R2_ORG, R2_END)
+R2_ORG, R2_END = (0x5B1DC, 0x5BFE4) if os.environ.get("V6", "1") == "1" else (0x5B200, 0x5BF00)     # region 2 code + rodata, [R2_ORG, R2_END)
 CAL53_ADDR, CAL53_LENGTH = R2_END, 12
 GUARDS = ((0x5B1CC, R2_ORG), (CAL53_ADDR + CAL53_LENGTH, 0x5C000))   # always 0xFF
 CRC_RANGES = ((0x0C000, 0x1FFE8),)    # CRC-A/B data and words: region 2 must stay out of them
@@ -422,7 +422,7 @@ def cal_blocks(vals, C=None, for_car=False, cal6=None):
 
 def default_cal53(C=None):
   """The cal53 block of consts.cal_values() (the bare-core harnesses, which carry only a main calibration blob): the
-  same block angle_ref_mazda.AngleRef(cal53=None) uses. None for a single-region spec."""
+  same block reference_model.AngleRef(cal53=None) uses. None for a single-region spec."""
   C = _C(C)
   if not rev33(C):
     return None

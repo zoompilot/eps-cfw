@@ -1,1 +1,0 @@
-../../spec30/tests/rev23compat.py

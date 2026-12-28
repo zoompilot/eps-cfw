@@ -11,7 +11,7 @@
 # The header is regenerated from spec/consts.py first. Fails (exit != 0) on: an undefined symbol (no libgcc is
 # linked), any libgcc-style helper symbol, any division instruction, non-empty .data/.bss, the trampoline not at
 # its address (gen/entries.py, both entries), or code reaching the calibration block.
-# V6 (V6_IMPL_SPEC revision 2, V6-B8): a third link step, region 3 (cave6.c at R3_ORG, gen_layout6.ld, against region
+# V6 (V6_IMPL_SPEC revision 2, V6-B8): a third link step, region 3 (raised_torque.c at R3_ORG, gen_layout6.ld, against region
 # 1's symbols); region 2 is linked against regions 1 and 3; every gate below that covered region 2 covers region 3 too;
 # the literal list is checked against V6-L1 (21 literals, 24 with D05 steps 7-9); the region-1 sha check is unchanged.
 set -euo pipefail
@@ -21,45 +21,11 @@ P=$TC/bin/sh-elf-
 V=${1:?variant}
 OUT=${2:-$HERE/out/$V}
 
-# The spec given decides what is built (EPS_SPEC_DIR, else spec30), and V6=1 must agree with it:
-#   spec30 (3.2, BUILD 0x14), V6 unset  -> V5.2: region 1 alone
-#   spec60 (consts.set_rev6), V6=1      -> V6: region 1 with its changes, regions 2, 3 and 4
-#   anything else is refused (exit 2).
-SPECD=${EPS_SPEC_DIR:-$HERE/../spec30}
-REV=$(python3 -I -B - "$SPECD" <<'PY'
-import os, sys
-sd, v6 = sys.argv[1], os.environ.get("V6", "")
-if not os.path.isfile(os.path.join(sd, "consts.py")):
-  sys.exit(f"build.sh: REFUSED: no consts.py in the spec directory {sd} (set EPS_SPEC_DIR)")
-if v6 not in ("", "0", "1"):
-  sys.exit(f"build.sh: REFUSED: V6={v6!r} (1 = V6, unset = V5.2)")
-sys.path.insert(0, sd)
-import consts as C
-if hasattr(C, "set_rev6"):
-  if v6 != "1":
-    sys.exit(f"build.sh: REFUSED: {sd} is the V6 spec but V6=1 is not set. V6: V6=1 EPS_SPEC_DIR=spec60. V5.2: EPS_SPEC_DIR=spec30, V6 unset")
-  print("v6")
-elif C.BUILD_ID == 0x14 and not hasattr(C, "REV33"):
-  if v6 == "1":
-    sys.exit(f"build.sh: REFUSED: V6=1 but {sd} is V5.2's spec. V6: EPS_SPEC_DIR=spec60. V5.2: unset V6")
-  print("v52")
-else:
-  sys.exit(f"build.sh: REFUSED: {sd} is neither the V6 spec nor V5.2's (3.2, BUILD 0x14)")
-PY
-) || exit 2
-if [ "$REV" = v52 ]; then
-  SRC="tramp.S tramp_seed.S arith.c cave.c seed.c cave.h cave.ld"
-else
-  SRC="tramp.S tramp_seed.S arith.c cave.c seed.c cave.h cave.ld cave53.c cave6.c"
-fi
-rm -rf "$OUT"; mkdir -p "$OUT/src"
+export EPS_SPEC_DIR=${EPS_SPEC_DIR:-$HERE/../spec}
+[ "$V" = cave ] || { echo "unknown variant $V"; exit 2; }
+rm -rf "$OUT"; mkdir -p "$OUT/src"; OUT=$(cd "$OUT" && pwd)
 CAVE_GEN_DIR=$OUT/src python3 -I "$HERE/gen/gen_consts.py" > /dev/null      # the generated files go into the build's own copy
-for f in $SRC; do cp "$HERE/cave/$f" "$OUT/src/"; done
-case $V in
-  cave) ;;
-  neg_*) python3 -I "$HERE/neg/apply.py" "$V" "$OUT/src" ;;
-  *) echo "unknown variant $V"; exit 2 ;;
-esac
+for f in entry_main.S entry_engage.S arith.c controller.c engage_seed.c cave.h cave.ld safety_checks.c raised_torque.c; do cp "$HERE/src/$f" "$OUT/src/"; done
 S=$OUT/src
 
 # WP1 flags, plus -fwrapv (signed overflow wraps instead of being undefined; the spec proves none happens) and
@@ -68,7 +34,7 @@ CFLAGS="-m2a-nofpu -mb -Os -std=c11 -ffreestanding -fno-builtin -fno-common -fno
         -fno-ident -fwrapv -fno-strict-aliasing -fno-jump-tables -Wall -Wextra -Werror"
 ASFLAGS="-m2a-nofpu -mb"
 OBJS=""
-for s in tramp.S tramp_seed.S arith.c cave.c seed.c; do
+for s in entry_main.S entry_engage.S arith.c controller.c engage_seed.c; do
   o=$OUT/${s%.*}.o
   case $s in
     *.c) ${P}gcc $CFLAGS -I"$S" -c "$S/$s" -o "$o" ;;
@@ -97,17 +63,11 @@ done < "$S/gen_entries.txt"
 ${P}readelf -S -W "$OUT/cave.elf" > "$OUT/cave.sections"
 ${P}size -A "$OUT/cave.elf" > "$OUT/cave.size"
 [ $fail = 0 ] || exit $fail
-if [ "$REV" = v52 ]; then      # V5.2 is region 1 alone: done
-  (cd "$OUT" && shasum -a 256 cave.bin cave.elf > cave.sha256)
-  echo "$V: $(wc -c < "$OUT/cave.bin" | tr -d ' ') bytes at 0x4BB00, $(cut -c1-16 "$OUT/cave.sha256" | head -1) (cave.bin)"
-  exit 0
-fi
-
-# ---- revision 3.3: region 1 is V5.2's cave as built above (pinned for the release sources); region 2 is cave53.c,
+# ---- revision 3.3: region 1 is V5.2's cave as built above (pinned for the release sources); region 2 is safety_checks.c,
 # linked at R2_ORG against region 1's symbols; then the two call-target literals of R2_LITERALS are repointed.
 # V5.3 tk_count (owner 2026-12-20, a fixed-size rewrite): region 1 is V5.2's cave except tk_count's 22 changed bytes
 # inside 0x4C034..0x4C04D. V5.2's own region 1 is rebuilt here from the same sources (-DTK_COUNT_V52 selects V5.2's
-# tk_count, kept in cave.c) and must still be b83708f0; the canonical region 1 must differ from it in exactly those 22
+# tk_count, kept in controller.c) and must still be b83708f0; the canonical region 1 must differ from it in exactly those 22
 # bytes, with every symbol at the same address, and is pinned as V52TK_CAVE_SHA.
 #   was: [ "$got" = "$V52_CAVE_SHA" ] on cave_v52.bin (region 1 = V5.2's cave, byte for byte)
 V52_CAVE_SHA=b83708f0b3c2ed3b719a09adf31cee452c27578f6fddece04eccf8f2572acc96
@@ -118,8 +78,8 @@ TK_LO=0x4C034; TK_HI=0x4C04E; TK_BYTES=22
 BAND80=400
 mv "$OUT/cave.bin" "$OUT/cave_v52.bin"
 mkdir -p "$OUT/v52ref"
-${P}gcc $CFLAGS -DTK_COUNT_V52 -I"$S" -c "$S/cave.c" -o "$OUT/v52ref/cave.o"
-REFOBJS=$(for o in $OBJS; do [ "$(basename "$o")" = cave.o ] && echo "$OUT/v52ref/cave.o" || echo "$o"; done)
+${P}gcc $CFLAGS -DTK_COUNT_V52 -I"$S" -c "$S/controller.c" -o "$OUT/v52ref/controller.o"
+REFOBJS=$(for o in $OBJS; do [ "$(basename "$o")" = controller.o ] && echo "$OUT/v52ref/controller.o" || echo "$o"; done)
 ${P}ld -EB -nostdlib --no-undefined -L "$S" -T "$S/cave.ld" --build-id=none -o "$OUT/v52ref/cave.elf" $REFOBJS
 ${P}objcopy -O binary -j .text -j .rodata --gap-fill 0xff "$OUT/v52ref/cave.elf" "$OUT/cave_v52ref.bin"
 ${P}nm -n "$OUT/v52ref/cave.elf" > "$OUT/v52ref/cave.nm"
@@ -142,44 +102,44 @@ assert hashlib.sha256(b[:w - 0x4BB00] + (320).to_bytes(4, "big") + b[w - 0x4BB00
 print(f"region 1 vs V5.2: {len(e)} bytes changed, all in {lo:#x}..{hi - 1:#x} (tk_count), and the band's 80 km/h word at {w:#x}: 320 -> {W(b)}; with 320 back the same as before")
 PY
 fi
-# the SMIN/SMAX gate (firmware/review/smin_gate.py): every source of both regions recompiled with the two RTL dumps
+# the SMIN/SMAX gate (firmware/checks/smin_gate.py): every source of both regions recompiled with the two RTL dumps
 # (checked to give the same .text as the build's objects), scanned for the hazard; none allowed. The V5.2 reference
-# cave.c must show exactly tk_count's (the gate's positive control).
-G=$OUT/smin_gate; GR=$OUT/smin_gate_v52ref; rm -rf "$G" "$GR"; mkdir -p "$GR/cave"
-for s in arith.c cave.c seed.c cave53.c cave6.c; do   # V6: and region 3's source
+# controller.c must show exactly tk_count's (the gate's positive control).
+G=$OUT/smin_gate; GR=$OUT/smin_gate_v52ref; rm -rf "$G" "$GR"; mkdir -p "$GR/controller"
+for s in arith.c controller.c engage_seed.c safety_checks.c raised_torque.c; do   # V6: and region 3's source
   d=$G/${s%.c}; mkdir -p "$d"
   ( cd "$d" && ${P}gcc $CFLAGS -I"$S" -c "$S/$s" -o dump.o -fdump-rtl-outof_cfglayout -fdump-rtl-split1 -dumpbase "$s" )
-  ref=$OUT/${s%.c}.o; case $s in cave53.c|cave6.c) ${P}gcc $CFLAGS -I"$S" -c "$S/$s" -o "$d/plain.o"; ref=$d/plain.o ;; esac
+  ref=$OUT/${s%.c}.o; case $s in safety_checks.c|raised_torque.c) ${P}gcc $CFLAGS -I"$S" -c "$S/$s" -o "$d/plain.o"; ref=$d/plain.o ;; esac
   ${P}objcopy -O binary -j .text "$d/dump.o" "$d/dump.text"; ${P}objcopy -O binary -j .text "$ref" "$d/plain.text"
   cmp -s "$d/dump.text" "$d/plain.text" || { echo "FAIL: smin gate: the RTL dumps changed $s's code"; exit 1; }
 done
-( cd "$GR/cave" && ${P}gcc $CFLAGS -DTK_COUNT_V52 -I"$S" -c "$S/cave.c" -o dump.o -fdump-rtl-outof_cfglayout -fdump-rtl-split1 -dumpbase cave.c )
-python3 -I "$HERE/review/smin_gate.py" "$G" --json "$OUT/smin_gate.json" || { echo "FAIL: smin gate"; exit 1; }
-python3 -I "$HERE/review/smin_gate.py" "$GR" --expect cave:tk_count > "$OUT/smin_gate_v52ref.txt" || {
+( cd "$GR/controller" && ${P}gcc $CFLAGS -DTK_COUNT_V52 -I"$S" -c "$S/controller.c" -o dump.o -fdump-rtl-outof_cfglayout -fdump-rtl-split1 -dumpbase controller.c )
+python3 -I "$HERE/checks/smin_gate.py" "$G" --json "$OUT/smin_gate.json" || { echo "FAIL: smin gate"; exit 1; }
+python3 -I "$HERE/checks/smin_gate.py" "$GR" --expect controller:tk_count > "$OUT/smin_gate_v52ref.txt" || {
   cat "$OUT/smin_gate_v52ref.txt"; echo "FAIL: smin gate positive control (V5.2's tk_count not found)"; exit 1; }
 tail -1 "$OUT/smin_gate_v52ref.txt" | sed 's/^/positive control: /'
 rm -f "$G"/*/*.outof_cfglayout "$G"/*/*.split1 "$GR"/*/*.outof_cfglayout "$GR"/*/*.split1
-${P}gcc $CFLAGS -I"$S" -c "$S/cave53.c" -o "$OUT/cave53.o"
+${P}gcc $CFLAGS -I"$S" -c "$S/safety_checks.c" -o "$OUT/safety_checks.o"
 cp "$OUT/cave.elf" "$OUT/cave_r1.elf"      # region 1's own link (V5.2's cave.elf, unpatched)
-# V6 (V6-L3, V6-B8): region 3 = cave6.c at R3_ORG, against region 1's symbols only (it may not name region 2); same flags
+# V6 (V6-L3, V6-B8): region 3 = raised_torque.c at R3_ORG, against region 1's symbols only (it may not name region 2); same flags
 # and the same gates as region 2. Region 2 is then linked against regions 1 and 3 (stage_v53 calls region 3's scrub6,
-# nothing else of region 3 (D08a: rel_stock6 is gone)). D08 6.2: cave6.c's products wrap as s32 on corrupted cal6 words and the
+# nothing else of region 3 (D08a: rel_stock6 is gone)). D08 6.2: raised_torque.c's products wrap as s32 on corrupted cal6 words and the
 # spec's reading needs it, so the flag is asserted for this compile.
-case " $(echo $CFLAGS) " in *" -fwrapv "*) ;; *) echo "FAIL: cave6.c must be compiled with -fwrapv (D08 6.2)"; exit 1 ;; esac
-${P}gcc $CFLAGS -I"$S" -c "$S/cave6.c" -o "$OUT/cave6.o"
+case " $(echo $CFLAGS) " in *" -fwrapv "*) ;; *) echo "FAIL: raised_torque.c must be compiled with -fwrapv (D08 6.2)"; exit 1 ;; esac
+${P}gcc $CFLAGS -I"$S" -c "$S/raised_torque.c" -o "$OUT/raised_torque.o"
 ${P}ld -EB -nostdlib --no-undefined -T "$S/gen_layout6.ld" --just-symbols="$OUT/cave_r1.elf" -Map "$OUT/cave3.map" --build-id=none \
-  -o "$OUT/cave3.elf" "$OUT/cave6.o"
+  -o "$OUT/cave3.elf" "$OUT/raised_torque.o"
 ${P}objcopy -O binary -j .text3 -j .rodata3 --gap-fill 0xff "$OUT/cave3.elf" "$OUT/cave3.bin"
 ${P}objcopy -O binary -j .text1t "$OUT/cave3.elf" "$OUT/cave1t.bin"      # stage_clamp_v6, region 1's tail (appended to cave.bin below)
 ${P}nm -n "$OUT/cave3.elf" > "$OUT/cave3.nm"
 ${P}objdump -d -z -j .text3 -j .text1t "$OUT/cave3.elf" > "$OUT/cave3.dis"
 if ${P}nm -u "$OUT/cave3.elf" | grep -q .; then echo "FAIL: region 3 undefined symbols"; ${P}nm -u "$OUT/cave3.elf"; fail=1; fi
-if ${P}nm "$OUT/cave6.o" | grep -Eq ' U _?__'; then echo "FAIL: region 3 needs a libgcc helper"; ${P}nm "$OUT/cave6.o" | grep ' U '; fail=1; fi
+if ${P}nm "$OUT/raised_torque.o" | grep -Eq ' U _?__'; then echo "FAIL: region 3 needs a libgcc helper"; ${P}nm "$OUT/raised_torque.o" | grep ' U '; fail=1; fi
 if grep -Eq $'\t(div0s|div0u|div1|divs|divu)[[:space:]]' "$OUT/cave3.dis"; then echo "FAIL: region 3 division instruction"; fail=1; fi
 if grep -Eq $'\t(fmov|fadd|fmul|fsub|fdiv|flds|fsts|float|ftrc|fcmp|fneg|fabs|fsqrt|lds[^\t]*fpscr|sts[^\t]*fpscr|fschg)' "$OUT/cave3.dis"; then
   echo "FAIL: region 3 floating point instruction"; fail=1; fi
 ${P}size -A "$OUT/cave3.elf" > "$OUT/cave3.size"
-# V6: region 3's code tables are compact encodings of the header's (cave6.c): their bytes in cave3.bin must equal
+# V6: region 3's code tables are compact encodings of the header's (raised_torque.c): their bytes in cave3.bin must equal
 # gen_consts.h's lists entry by entry, and the words scrub6 writes out as special cases must be the header's rows.
 python3 -I - "$OUT" "$V" <<'PY' || fail=1
 import re, struct, sys
@@ -213,13 +173,13 @@ for k, (f, v) in want.items():
 print("region 3 table: ENV_K4 equals gen_consts.h")
 PY
 ${P}ld -EB -nostdlib --no-undefined -T "$S/gen_layout53.ld" --just-symbols="$OUT/cave_r1.elf" --just-symbols="$OUT/cave3.elf" \
-  -Map "$OUT/cave2.map" --build-id=none -o "$OUT/cave2.elf" "$OUT/cave53.o"
+  -Map "$OUT/cave2.map" --build-id=none -o "$OUT/cave2.elf" "$OUT/safety_checks.o"
 ${P}objcopy -O binary -j .text2 -j .rodata2 --gap-fill 0xff "$OUT/cave2.elf" "$OUT/cave2.bin"
-${P}objcopy -O binary -j .text4 "$OUT/cave2.elf" "$OUT/cave4.bin"      # region 4 (from cave53.c, so that it can call region 2)
+${P}objcopy -O binary -j .text4 "$OUT/cave2.elf" "$OUT/cave4.bin"      # region 4 (from safety_checks.c, so that it can call region 2)
 ${P}nm -n "$OUT/cave2.elf" > "$OUT/cave2.nm"
 ${P}objdump -d -z -j .text2 -j .text4 "$OUT/cave2.elf" > "$OUT/cave2.dis"
 if ${P}nm -u "$OUT/cave2.elf" | grep -q .; then echo "FAIL: region 2 undefined symbols"; ${P}nm -u "$OUT/cave2.elf"; fail=1; fi
-if ${P}nm "$OUT/cave53.o" | grep -Eq ' U _?__'; then echo "FAIL: region 2 needs a libgcc helper"; ${P}nm "$OUT/cave53.o" | grep ' U '; fail=1; fi
+if ${P}nm "$OUT/safety_checks.o" | grep -Eq ' U _?__'; then echo "FAIL: region 2 needs a libgcc helper"; ${P}nm "$OUT/safety_checks.o" | grep ' U '; fail=1; fi
 if grep -Eq $'\t(div0s|div0u|div1|divs|divu)[[:space:]]' "$OUT/cave2.dis"; then echo "FAIL: region 2 division instruction"; fail=1; fi
 if grep -Eq $'\t(fmov|fadd|fmul|fsub|fdiv|flds|fsts|float|ftrc|fcmp|fneg|fabs|fsqrt|lds[^\t]*fpscr|sts[^\t]*fpscr|fschg)' "$OUT/cave2.dis"; then
   echo "FAIL: region 2 floating point instruction"; fail=1; fi
@@ -229,14 +189,14 @@ ${P}size -A "$OUT/cave2.elf" > "$OUT/cave2.size"
 python3 -I - "$OUT" "$V" <<'PY' || fail=1
 import re, struct, sys
 out, v = sys.argv[1:3]
-hdr, src = open(f"{out}/src/gen_consts.h").read(), open(f"{out}/src/cave53.c").read()
+hdr, src = open(f"{out}/src/gen_consts.h").read(), open(f"{out}/src/safety_checks.c").read()
 num = lambda n: int(re.search(r"#define %s\s+(\S+)" % n, hdr).group(1), 0)
 nm = {l.split()[2]: int(l.split()[0], 16) for l in open(f"{out}/cave2.nm") if len(l.split()) == 3 and l.split()[1] in "tTrR"}
 rules = [(int(a, 0), int(b, 0)) for a, b in
          re.findall(r"\{(0x[0-9A-Fa-f]+)u?,\s*(0x[0-9A-Fa-f]+)u?\}", re.search(r"#define CAL6_RULES_INIT \{(.*?)\n\}", hdr, re.S).group(1))]
 tc = num("CAL6_W_TCWA")
 assert len(rules) == num("CAL6_WORDS") == tc + 1 == 18 and "_scrub6" in nm, "cal6 rule table: not 18 words, or scrub6 is not in region 2"
-assert not any("C6SPAN" in k for k in nm) and not any(x in src for x in ("CAL6_W_FLOOR", "CAL6_W_RL", "CAL6_W_PACE")), "a cal6 word nobody reads is named in cave53.c"
+assert not any("C6SPAN" in k for k in nm) and not any(x in src for x in ("CAL6_W_FLOOR", "CAL6_W_RL", "CAL6_W_PACE")), "a cal6 word nobody reads is named in safety_checks.c"
 assert [x for x in re.findall(r"C6W\((\w+)\)", src) if x == "CAL6_W_LIM"] == ["CAL6_W_LIM"] * 2, "cal6 word 16 is read in d_limit_v6 and at V6's switch"
 # d_limit_v6's tables (here): the stock line, the axis and the reciprocals, entry by entry
 lst = lambda n: [int(x, 0) for x in re.search(r"#define %s\s+\{([^}]*)\}" % n, hdr).group(1).replace(" ", "").split(",")]
@@ -354,7 +314,7 @@ assert len(gen_sha) == 1, "gen_consts.h names no consts.py sha256"
 spec = {"gen_consts_consts_sha256": gen_sha[0]}
 sd = os.environ.get("EPS_SPEC_DIR")
 if sd:
-  for f in ("consts.py", "angle_ref_mazda.py"):
+  for f in ("consts.py", "reference_model.py"):
     spec[f"{f}_sha256_at_build"] = hashlib.sha256(open(os.path.join(sd, f), "rb").read()).hexdigest()
   spec["spec_dir"] = sd
 if canonical:
@@ -454,13 +414,13 @@ PY
 # at the three call sites the review lists (review/lit_gate.py on region 1's own disassembly; mutants: all but the sites)
 LITS=$(python3 -I -c 'import json,sys; print(" ".join(k[2:] for k in (lambda d: sorted({**d["literals"], **d["tail_literals"]}))(json.load(open(sys.argv[1])))))' "$OUT/regions.json")   # as patched (a mutant's pools move)
 SITES=      # image 5: 0x4DA20 is V5.2's again
-python3 -I "$HERE/review/lit_gate.py" "$OUT/cave.dis" $LITS $SITES > "$OUT/lit_gate.txt" || { cat "$OUT/lit_gate.txt"; echo "FAIL: literal gate"; exit 1; }
+python3 -I "$HERE/checks/lit_gate.py" "$OUT/cave.dis" $LITS $SITES > "$OUT/lit_gate.txt" || { cat "$OUT/lit_gate.txt"; echo "FAIL: literal gate"; exit 1; }
 tail -1 "$OUT/lit_gate.txt"
 # cave.elf / cave.nm / cave.dis / cave.map cover both regions (proof side, INTERFACE_CHANGES R2): one link of every object
-# (cave53.o's sections renamed .text2 / .rodata2 and placed at R2_ORG), then the two literals patched in the file.
+# (safety_checks.o's sections renamed .text2 / .rodata2 and placed at R2_ORG), then the two literals patched in the file.
 # Checked: its loadable bytes are exactly cave.bin at 0x4BB00 and cave2.bin at R2_ORG.
-${P}objcopy --rename-section .text=.text2 --rename-section .rodata=.rodata2 "$OUT/cave53.o" "$OUT/cave53_r2.o"
-${P}objcopy --rename-section .text=.text3 --rename-section .rodata=.rodata3 "$OUT/cave6.o" "$OUT/cave6_r3.o"   # V6: region 3
+${P}objcopy --rename-section .text=.text2 --rename-section .rodata=.rodata2 "$OUT/safety_checks.o" "$OUT/safety_checks_r2.o"
+${P}objcopy --rename-section .text=.text3 --rename-section .rodata=.rodata3 "$OUT/raised_torque.o" "$OUT/raised_torque_r3.o"   # V6: region 3
 R2O=$(awk '/^#define R2_ORG/{print $3}' "$S/gen_consts.h"); R2E=$(awk '/^#define R2_END/{print $3}' "$S/gen_consts.h")
 R3O=$(awk '/^#define R3_ORG/{print $3}' "$S/gen_consts.h"); R3E=$(awk '/^#define R3_END/{print $3}' "$S/gen_consts.h")
 R4O=$(awk '/^#define R4_ORG/{print $3}' "$S/gen_consts.h"); R4E=$(awk '/^#define R4_END/{print $3}' "$S/gen_consts.h")
@@ -480,7 +440,7 @@ SECTIONS
   .rodata3 ALIGN(4) : { *(.rodata3) } > CODE3
 }
 LD
-${P}ld -EB -nostdlib --no-undefined -L "$S" -T "$S/cave_all.ld" -Map "$OUT/cave.map" --build-id=none -o "$OUT/cave.elf" $OBJS "$OUT/cave53_r2.o" "$OUT/cave6_r3.o"
+${P}ld -EB -nostdlib --no-undefined -L "$S" -T "$S/cave_all.ld" -Map "$OUT/cave.map" --build-id=none -o "$OUT/cave.elf" $OBJS "$OUT/safety_checks_r2.o" "$OUT/raised_torque_r3.o"
 python3 -I - "$OUT" "$P" <<'PY' || fail=1
 import json, struct, subprocess, sys
 out, P = sys.argv[1], sys.argv[2]
@@ -529,7 +489,7 @@ echo "$V: $(wc -c < "$OUT/cave.bin" | tr -d ' ') bytes at 0x4BB00 + $(wc -c < "$
 # (image 5: the axis gate went with stage_ff_v53; region 1's stage_ff reads its five tables through interp and interp_floor as in V5.2)
 [ "$(awk '$3=="_cal_rows"{print $1}' "$OUT/cave.nm")" = 0004eca0 ] || { echo "FAIL: V6-C13: region 1's cal_rows is not at 0x4ECA0"; fail=1; }
 # HOOK GATE
-# D13 build gate: mul_shr14_env (cave6.c) equals region 1's mul_shr14 only while |x| x ginv < 2^32 and, in the zone,
+# D13 build gate: mul_shr14_env (raised_torque.c) equals region 1's mul_shr14 only while |x| x ginv < 2^32 and, in the zone,
 # m x f < 2^32. This gate fails the build when anything that keeps x and ginv inside that domain is gone. The canonical build only (a mutant
 # may break it on purpose).
 #
@@ -579,7 +539,7 @@ for n in ("g_min", "d_max"):
   need(rows[n][0] in io, f"B: {n} is not an io row (checked on every call)")
 
 src = {}
-for f in ("cave.c", "cave53.c", "cave6.c"):
+for f in ("controller.c", "safety_checks.c", "raised_torque.c"):
   t = open(f"{out}/src/{f}").read()
   t = re.sub(r"/\*.*?\*/", " ", t, flags=re.S)
   src[f] = re.sub(r"\s+", " ", re.sub(r"//[^\n]*", " ", t))
@@ -605,12 +565,12 @@ def writers(member):
   return got
 
 
-g_ok, dl6, so, steer = body("cave.c", "g_ok"), body("cave53.c", "d_limit_v6"), body("cave.c", "stage_output"), body("cave.c", "steer")
-need(writers("ginv") == [("cave.c", "g_ok", "ginv")], f"C: writers of ginv {writers('ginv')}")
+g_ok, dl6, so, steer = body("controller.c", "g_ok"), body("safety_checks.c", "d_limit_v6"), body("controller.c", "stage_output"), body("controller.c", "steer")
+need(writers("ginv") == [("controller.c", "g_ok", "ginv")], f"C: writers of ginv {writers('ginv')}")
 need("if (!(CAL_S32(CAL_g_min) <= g && g <= CAL_S32(CAL_g_max))) return 0;" in g_ok, "C: g_ok's G range test")
 need("int64_t p = (int64_t)ginv * (int64_t)g; if (g != ST->g_cached || !(0 <= p && p <= ((int64_t)1 << GINV_SHIFT) && "
      "((int64_t)1 << GINV_SHIFT) < p + g)) { ginv = recip24(g);" in g_ok, "C: g_ok's check of the cached ginv")
-need(writers("dlim") == [("cave.c", "snapshot", "0"), ("cave.c", "d_limit", "imin(d_max, lim)"), ("cave53.c", "d_limit_v6", "dl")],
+need(writers("dlim") == [("controller.c", "snapshot", "0"), ("controller.c", "d_limit", "imin(d_max, lim)"), ("safety_checks.c", "d_limit_v6", "dl")],
      f"C: writers of dlim {writers('dlim')}")
 need("int32_t own = 1 <= L && L <= (int32_t)(lw & 0xFFFFu);" in dl6 and "if (!own) L = D_LIMIT_V6_MAX;" in dl6 and "if (raised && own && ST->rl_hi >= 0 && v < (int32_t)(lw >> 16))" in dl6 and "int32_t dl = imin(m, L);" in dl6 and
      "int32_t m = imin(CAL_S32(CAL_d_max), imax(row6(row, v), STK_FLOOR));" in dl6 and
@@ -618,16 +578,16 @@ need("int32_t own = 1 <= L && L <= (int32_t)(lw & 0xFFFFu);" in dl6 and "if (!ow
 need("x = ssat(x, in->dlim); int32_t s_req = ssat(-mul_shr14(x, ST->ginv), S16_SYM);" in so, "C: stage_output's saturation before the hook")
 
 calls = [(f, len(re.findall(r"\bstage_output\(", t))) for f, t in src.items()]
-need(calls == [("cave.c", 2), ("cave53.c", 0), ("cave6.c", 0)] and "stage_output(in, d, gain, taper_k, theta_a)" in steer and
+need(calls == [("controller.c", 2), ("safety_checks.c", 0), ("raised_torque.c", 0)] and "stage_output(in, d, gain, taper_k, theta_a)" in steer and
      0 < steer.find("d_limit(in);") < steer.find("stage_output("), f"D: callers of stage_output {calls}")
-gate = body("cave.c", "stage_gate")
+gate = body("controller.c", "stage_gate")
 need("if (ST->cal_state != 1 || !g_ok(in)) return R_CAL_INVALID;" in gate and gate.count("return R_STEERING;") == 1 and
      gate.find("!g_ok(in)") < gate.find("return R_STEERING;"), "D: stage_gate's R_STEERING without g_ok")
-for f, fn in (("cave53.c", "fw_tick_body_v53"), ("cave.c", "fw_tick_body")):
+for f, fn in (("safety_checks.c", "fw_tick_body_v53"), ("controller.c", "fw_tick_body")):
   b = body(f, fn)
   need(len(re.findall(r"\bsteer\(in, theta_a\)", b)) == 1 and
        re.search(r"if \(reason != R_STEERING\) \{[^{}]*\} else \{[^}]*steer\(in, theta_a\);", b), f"D: {fn} runs steer outside R_STEERING")
-need(sum(len(re.findall(r"\bsteer\(", t)) for t in src.values()) == 3 + len(re.findall(r"\bvoid steer\([^)]*\);", src["cave.c"])), "D: another caller of steer")
+need(sum(len(re.findall(r"\bsteer\(", t)) for t in src.values()) == 3 + len(re.findall(r"\bvoid steer\([^)]*\);", src["controller.c"])), "D: another caller of steer")
 
 reg = {r["name"]: (r["org"], open(f"{out}/{r['file']}", "rb").read()) for r in json.load(open(f"{out}/regions.json"))["regions"]}
 nm = {}

@@ -1,1 +1,0 @@
-../../spec30/tests/test_rev22.py
