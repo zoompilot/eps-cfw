@@ -371,5 +371,5 @@ class Records:
     return mock.patch.multiple(release_list, LISTS={image: tuple(entry.values())}, ROOT=self.root)
 
   def in_stamp(self, image, rows=None):
-    return {"release_list": {"format": release_list.FORMAT, "image_sha256": image,
+    return {"v6_fixed_list": {"format": release_list.FORMAT, "image_sha256": image,
                              "rows": self.rows if rows is None else rows}}

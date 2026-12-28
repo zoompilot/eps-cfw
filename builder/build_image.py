@@ -113,7 +113,7 @@ E.2   A proof stamp (--proof-stamp FILE, JSON):
         consts_sha256        the sha256 that stands for the spec (spec_hash.py)
         cal_name, cal_id, cal_block_sha256           the calibration
         image_sha256         the image that was tested. A test build and a car build of one calibration have the same bytes
-        release_list         the image's rows, as listed in release_list.py
+        v6_fixed_list        the image's rows, as listed in release_list.py
 E.3   An owner decision (--owner-decision FILE, JSON): format "{OWNER_FORMAT}", image_sha256,
       cal_name, cal_id, decision "approved", owner, date.
 E.4   Every check of steps 1 to 7 passes on the car build itself, none skipped.

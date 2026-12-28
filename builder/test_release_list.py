@@ -140,14 +140,14 @@ class MadeUpList(unittest.TestCase):
     self.refused(self.ask(), "ruling.md has")
 
   def test_form_of_the_stamp(self):
-    listed = self.records.in_stamp(L.IMAGE)["release_list"]
-    for stamp in ({}, {"release_list": None}, {"release_list": {**listed, "rows": {}}},
-                  {"release_list": {**listed, "more": 1}},
-                  *({"release_list": {k: v for k, v in listed.items() if k != field}} for field in listed)):
-      with self.subTest(sorted(stamp.get("release_list") or ())), self.records.listed(L.IMAGE):
+    listed = self.records.in_stamp(L.IMAGE)["v6_fixed_list"]
+    for stamp in ({}, {"v6_fixed_list": None}, {"v6_fixed_list": {**listed, "rows": {}}},
+                  {"v6_fixed_list": {**listed, "more": 1}},
+                  *({"v6_fixed_list": {k: v for k, v in listed.items() if k != field}} for field in listed)):
+      with self.subTest(sorted(stamp.get("v6_fixed_list") or ())), self.records.listed(L.IMAGE):
         self.refused(L.problems(stamp, L.IMAGE), "holds no release list")
     with self.records.listed(L.IMAGE):
-      self.refused(L.problems({"release_list": {**listed, "format": "x"}}, L.IMAGE), "format 'x'")
+      self.refused(L.problems({"v6_fixed_list": {**listed, "format": "x"}}, L.IMAGE), "format 'x'")
     for old in ("proofs", "v6_sections", "v6_images"):
       self.refused(self.ask(**{old: []}), f"the stamp carries {old}")
 
@@ -177,7 +177,7 @@ class RealLists(unittest.TestCase):
         self.assertIn("no proof list for image", L.problems(self.empty(image), image)[0])
 
   def empty(self, image):
-    return {"release_list": {"format": L.FORMAT, "image_sha256": image, "rows": []}}
+    return {"v6_fixed_list": {"format": L.FORMAT, "image_sha256": image, "rows": []}}
 
   def test_data_is_unchanged(self):
     """The names, the checksum of the table and the signed record of each image, and what they must add up to."""
@@ -213,13 +213,13 @@ class RealLists(unittest.TestCase):
       with self.subTest(image[:8]):
         rows = self.private_rows(variable)
         stamp = self.empty(image)
-        stamp["release_list"]["rows"] = rows
+        stamp["v6_fixed_list"]["rows"] = rows
         self.assertEqual(L.problems(stamp, image), [])
         for i, row in enumerate(rows):
-          stamp["release_list"]["rows"] = [*rows[:i], *rows[i + 1:]]
+          stamp["v6_fixed_list"]["rows"] = [*rows[:i], *rows[i + 1:]]
           self.assertIn(f"row {row['name']!r}: missing", L.problems(stamp, image))
           if row["result"] != L.MET:
-            stamp["release_list"]["rows"] = [*rows[:i], dict(row, result=L.MET), *rows[i + 1:]]
+            stamp["v6_fixed_list"]["rows"] = [*rows[:i], dict(row, result=L.MET), *rows[i + 1:]]
             self.assertTrue(any(p.startswith(f"row {row['name']!r}: ") and "result 'met'" in p
                                 for p in L.problems(stamp, image)))
 

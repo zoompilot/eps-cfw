@@ -120,7 +120,7 @@ class Gate(F.ImageTest):
   def test_every_field(self):
     """Each field of the stamp and of the decision, changed alone and left out alone, is the one reason named."""
     stamp, owner = self.complete()
-    self.assertEqual(set(self.b.stamp_fields(self.image)) | {"release_list"}, set(stamp))
+    self.assertEqual(set(self.b.stamp_fields(self.image)) | {"v6_fixed_list"}, set(stamp))
     self.assertEqual(set(self.b.owner_fields(self.image)) | {"owner", "date"}, set(owner))
 
     def other(v):
@@ -132,15 +132,15 @@ class Gate(F.ImageTest):
         yield k, {**data, k: ""}
         if k not in free:
           yield k, {**data, k: other(v)}
-    listed = stamp.pop("release_list")
+    listed = stamp.pop("v6_fixed_list")
     for k, changed in cases(stamp):
       with self.subTest(stamp=k, value=changed.get(k)):
-        problems = self.ask({**changed, "release_list": listed}, owner)
+        problems = self.ask({**changed, "v6_fixed_list": listed}, owner)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn(f"proof stamp {k} = ", problems[0])
     for k, changed in cases(owner, free=("owner", "date")):
       with self.subTest(owner=k, value=changed.get(k)):
-        problems = self.ask({**stamp, "release_list": listed}, changed)
+        problems = self.ask({**stamp, "v6_fixed_list": listed}, changed)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn(f"owner decision lacks {k}" if k in ("owner", "date") else f"owner decision {k} = ", problems[0])
     self.assertEqual(self.ask(stamp, owner), ["the stamp holds no release list (format, image_sha256, rows)"])
@@ -178,7 +178,7 @@ class Gate(F.ImageTest):
       for name, value in (("rows of a listed image", self.records.in_stamp(release_list.IMAGE)), ("no rows", {})):
         with self.subTest(name):
           stamp, owner = self.complete(c)
-          del stamp["release_list"]
+          del stamp["v6_fixed_list"]
           self.assertEqual(self.ask({**stamp, **value}, owner, b=c, listed=False), [want])
       # the stamp and decision of the listed image
       stamp, owner = self.complete(c)

@@ -11,7 +11,7 @@ Each image has a list of rows. A row is one test run, one known gap or one older
 names, the results and a checksum over the whole table are written down here. The proof stamp of a car build must hold
 the same table:
 
-  "release_list": {"format": FORMAT, "image_sha256": the image,
+  "v6_fixed_list": {"format": FORMAT, "image_sha256": the image,
                    "rows": [{"name", "result", "ran_on", "logs": [{"path", "sha256"}, ...]}, ...]}
 
 with two more fields where they belong and nowhere else: "by" (the rows that took its place) in a REPLACED row, and "why" in
@@ -238,7 +238,7 @@ def problems(stamp, image_sha, root=None):
   out = [w for w in (file_problem(*ruling, root),) if w]
   out += [f"the stamp carries {k}, which has no meaning here" for k in ("proofs", "v6_sections", "v6_images")
           if k in stamp]
-  listed = stamp.get("release_list")
+  listed = stamp.get("v6_fixed_list")
   if not isinstance(listed, dict) or set(listed) != {"format", "image_sha256", "rows"} or not isinstance(listed["rows"],
                                                                                                          list):
     return out + ["the stamp holds no release list (format, image_sha256, rows)"]
