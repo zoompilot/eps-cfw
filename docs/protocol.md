@@ -63,11 +63,13 @@ STANDBY with CTR 1 and 0.0 deg is `18 00 00 15 00 00 00 B1`.
 | Frame | Effect |
 |---|---|
 | Wrong checksum, or same CTR as the last frame or the last good one | Ignored, as if it never came |
-| Good, but request or marker differ (a camera frame) | Back to Mazda's lane keep at once. Faults are cleared |
+| Good, but request or `b3[5:2]` differ (a camera frame) | Back to Mazda's lane keep at once. Faults are cleared |
 | Marker right, but MODE 0 or 3, or `b4[7:4]` or `b6[5:4]` not 0 | Fault 3 |
 | STANDBY | Clears the fault, arms, stores TARGET. No steering |
 | DRIVE while armed, no fault | Steers to TARGET, if it passes the jump rule |
 | DRIVE while not armed | No steering, reason 2 (or the fault's own) |
+
+Apart from the checksum, our code doesn't look at `b2`, `b3[7:6]` and `b6[3:0]`. Send 0 there.
 
 ### Stale commands
 
@@ -154,8 +156,9 @@ Common to every page:
 | | `b4` to `b6` | The page's own fields |
 | Checksum | `b7` | `~(b0 + ... + b6 + 0x06 + 0xB3) & 0xFF` |
 
-Page order: LOOP, MOTOR, LAW, TRIM, MOTOR, LAW, SPEED, IDENT, and again. So MOTOR and LAW come every 48 ms, the others
-every 96 ms. Frames with counter 0 are always IDENT. The first frame with counter 1 has SPEED in place of LOOP.
+Page order: LOOP, MOTOR, LAW, TRIM, MOTOR, LAW, SPEED, IDENT, and again. So MOTOR and LAW come after 36 and 60 ms in
+turn, the others every 96 ms. Frames with counter 0 are always IDENT. The first frame with counter 1 has SPEED in place
+of LOOP.
 
 | Page | Field | Bits | Meaning |
 |---|---|---|---|
@@ -216,7 +219,7 @@ THETA is the angle the EPS steers by. It includes TRIM, which fades in from 40 t
 | 7 | AUTHORITY_ZERO | The driver has taken over | By itself, 0.1 s after the hand lets go |
 | 8 | STOCK_INHIBIT | Mazda's lane keep isn't active, or MODE, SERVICE or SET_BAD | With STANDBY, once the cause is gone |
 | 9 | ANGLE_MISMATCH | Motor angle and steering sensor drifted apart | With STANDBY |
-| 10 | CAL_INVALID | Calibration damaged, or Mazda's scale factor for the torque request outside 128 to 1024. FAULT can be 0 | Calibration: at restart. Scale factor: by itself |
+| 10 | CAL_INVALID | Calibration damaged, or Mazda's scale factor for the torque request outside 128 to 1024. Before steering starts also: the pointer to our angle limit is wrong. FAULT can be 0 | Calibration: at restart. The others: by themselves |
 | 11 | SPEED_INVALID | Speed not trusted | By itself |
 | 12 | CALL_GAP | Mazda's code skipped the controller. Counter 0, one frame | With STANDBY |
 | 13 | STATE_FAULT | The controller's memory was damaged and is set up again. One frame | With STANDBY |

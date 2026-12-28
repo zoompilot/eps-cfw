@@ -8,6 +8,7 @@ See the LICENSE.md file in the root directory for more details.
 # Why it's built this way
 
 The decisions behind the code, each with its reason and what it costs. If you want to change one of these, start here.
+The thresholds and times are in [safety.md](safety.md).
 
 ## Living next to Mazda's code
 
@@ -29,7 +30,7 @@ version. New functions live in the other regions, and a changed address in regio
 driven stays as it was. The cost: it's harder to follow. `d_limit` in `controller.c`, for one, is still there, but
 `d_limit_v6` in `safety_checks.c` is what runs.
 
-**The software ID differs from stock.** Two characters are changed, so that a patched EPS can be told from a stock one.
+**The software ID differs from stock.** Two bytes are changed, so that a patched EPS can be told from a stock one.
 
 **No two images look the same to openpilot.** openpilot knows an EPS by its build number and a 16 bit checksum of the
 calibration. The builder keeps a register and refuses a second image with the same pair and other bytes. The cost: a
@@ -51,12 +52,12 @@ reciprocals.
 **The calibration only changes with a flash.** There is one per image, and nothing on CAN can alter it. The cost: a
 build and a flash for every try.
 
-**The calibration is checked while driving.** Each word has a range, some words have rules between them, and the block
-has a sum. The words in use are checked right before they're used. The cost: part of every tick, and one bad word ends
-the steering until the restart.
+**The calibration is checked while driving.** Each word has a range and the block has a sum. The words in use are
+checked right before they're used. Some words also have rules between them, and those are checked only at the start. The
+cost: part of every tick, and one bad word ends the steering until the restart.
 
-**A damaged torque block only takes the extra torque away.** The raised ceiling has a block of its own. Without it,
-steering works at Mazda's limit, so there's no reason to end it.
+**A damaged torque block doesn't end the steering.** The raised ceiling has a block of its own. Without it, steering
+works at Mazda's limit. The cost: the two runaway checks and the warning at the limit go with the extra torque.
 
 ## Torque
 
@@ -74,8 +75,8 @@ low speed.
 **No lower cap of our own.** The loop may use what the table allows, so that it's never weaker than Mazda's lane keep.
 The cost: a wrong target can move the wheel as hard as the table allows.
 
-**It ends on a ramp.** After most faults the torque goes to zero in at most 0.86 seconds. Where the state or the step of
-the output can't be trusted, it goes to zero at once. A higher torque ramps down a little faster, so the time stays the
+**It ends on a ramp.** After most faults the torque goes to zero in under a second. Where the state or the step of the
+output can't be trusted, it goes to zero at once. A higher torque ramps down a little faster, so the time stays the
 same.
 
 **With the wheel stuck, the torque fills up to the limit.** If the wheel stands still far from the target, the loop
@@ -105,29 +106,31 @@ nearly still and both agree. The cost: no steering before that has happened.
 
 **The zero is corrected at speed, by 1 deg at most.** The two sensors have been up to 0.84 deg apart on a drive, enough
 to put a car 0.2 m off the middle of the lane. The correction is learned from 55 km/h and not used below 40. The checks
-look at the angle without it, so a wrong correction can't hide a broken sensor. The cost: it's learned anew after every
-start.
+that compare the sensors look at the angle without it, so a wrong correction can't hide a broken sensor. The cost: it's
+learned anew after every start.
 
-**A run starts only when both sensors agree within 2.25 deg.** That is tighter than the check while steering, which has
-to allow for a moving wheel.
+**A run starts only when both sensors agree closely.** The limit is tighter than the one while steering, which has to
+allow for a moving wheel.
 
 ## Your hand
 
-**Your hand turns the torque down directly.** There is no timer to wait for beyond 50 ms, and it comes back slowly. The
-numbers come from a few drivers and from simulated hands. A validated model of a hand doesn't exist here.
+**Your hand turns the torque down directly.** You don't wait for a timer to run out, only a moment, and the torque comes
+back slowly. The numbers come from a few drivers and from simulated hands. A validated model of a hand doesn't exist
+here.
 
-**We hand over before Mazda does.** Mazda's code counts how long you push and stops lane keep at 1.5 seconds. We read
-that counter, never write it, and let go early enough that the torque is gone by 1.4 seconds.
+**We hand over before Mazda does.** Mazda's code counts how long you push, and then stops lane keep. We read that
+counter, never write it, and let go early enough that our torque is gone before Mazda acts.
 
-**Helping isn't a fault.** When you turn the wheel the way the target goes, the torque doesn't work against you, and the
-integrator waits.
+**Helping isn't a fault.** When you help it in a turn, the torque doesn't work against you, and the integrator waits.
+That holds up to a distance past the target. On a straight every hand counts as against, because there is no direction
+to help in.
 
 **After an override the extra torque waits.** It comes back when the wheel is on target and nearly still. Until then
 your hand only has to beat Mazda's limit.
 
 ## Faults
 
-**The checks of memory and output act on the second wrong tick within 0.1 seconds.** One glitch shouldn't end the
+**Most checks of memory and output act on the second wrong tick within a short time.** One glitch shouldn't end the
 steering in the middle of a curve. The cost: a wrong value can stand for that long.
 
 **After a fault in the steering itself, it stays off until a restart.** Such a fault may mean that the EPS is broken, so
@@ -150,9 +153,10 @@ an output that gets stuck in a turn is found later.
 
 **No steering while stopped.** Mazda's lane keep stops under 0.5 km/h and starts from 1 km/h. We leave both alone.
 
-**The wait after a stop is 0.2 seconds in place of 3.** Only in angle mode, only after a stop the EPS has seen, and only
-by moving Mazda's counter forward once. Mazda's own test still runs on every tick after that. Whenever something is in
-doubt, the 3 seconds stay. The cost: a short blip in the camera's frame is filtered for less time.
+**The wait after a stop is much shorter than Mazda's.** Only in angle mode, only after a stop the EPS has seen, and only
+by moving Mazda's counter forward. If Mazda's count starts over before lane keep is on, it's moved forward again.
+Mazda's own test still runs on every tick after that. Whenever something is in doubt, Mazda's wait stays. The cost: a
+short blip in the camera's frame is filtered for less time.
 
 ## On the bus
 

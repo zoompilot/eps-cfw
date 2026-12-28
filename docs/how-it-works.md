@@ -44,12 +44,12 @@ name as the C function.
 
 | Step | What happens | Function | File in `firmware/src/` |
 |---|---|---|---|
-| 1 | Mazda's code jumps to our entry. We read every input once, so all steps see the same values | `cave_entry`, `snapshot` | `entry_main.S`, `controller.c` |
+| 1 | Mazda's code jumps to our entry. The controller reads its inputs once, so its steps see the same values. Some checks read them again later | `cave_entry`, `snapshot` | `entry_main.S`, `controller.c` |
 | 2 | Is our memory intact, is the calibration sound, did the last call come 4 ms ago? | `stage_magic`, `scrub_v6`, `stage_ticks`, `state_ok_v53` | `controller.c`, `safety_checks.c` |
 | 3 | Is the EPS in its normal state: motor mode, no service tool, a valid assist setting? | `stage_v53` | `safety_checks.c` |
 | 4 | Read the last `0x243` frame. Take over its target, or refuse it | `stage_intake` | `controller.c` |
 | 5 | Work out the wheel angle from the motor's sensor and compare it with the car's | `feedback_v53`, `stage_feedback` | `safety_checks.c`, `controller.c` |
-| | *Without our marker it ends here, and Mazda's request stays as it is* | | |
+| | *Without our marker we don't steer: it goes on at step 16, where Mazda's request is held to Mazda's old torque line* | | |
 | 6 | May we steer? If not, the torque goes to zero on a ramp | `stage_gate`, `gate_to_zero` | `controller.c` |
 | 7 | The most torque for this speed, and the largest angle | `d_limit_v6`, `stage_clamp_v6` | `safety_checks.c`, `raised_torque.c` |
 | 8 | Smooth the target | `stage_shaper` | `controller.c` |
@@ -78,7 +78,7 @@ from the car's steering angle sensor (`0x082`), when the wheel is nearly still a
 
 The copy can be a little off. From 55 km/h (34 mph), with the wheel still and no hand on it, the EPS slowly learns the
 difference, 1 deg at most. It uses it fully from 55 km/h, partly down to 40 km/h (25 mph), and not at all below that.
-The checks use the angle without this correction.
+The checks that compare the two sensors use the angle without this correction.
 
 ## Torque and its limits
 
@@ -113,23 +113,22 @@ These limit the torque as well:
 
 ## Your hand
 
-Push against it, and after 50 ms it gives way: less torque from 2.4 Nm, none at 3.6 Nm. When you let go, it comes back
-over 0.2 seconds.
+Push against it, and it gives way almost at once. The harder you push, the less torque it asks for, down to none. Keep
+pushing, and it hands over completely, before Mazda's own override would act. Let go, and the torque comes back.
 
-Keep pushing with 3 Nm for half a second, and it hands over completely. The torque stays off until your hand is under
-1.5 Nm for 0.1 seconds, then it comes back over half a second. Mazda's own override would act at 1.5 seconds, so it
-never gets that far.
+Help it in a turn, and it doesn't push against you, as long as the wheel isn't too far past the target.
 
-Help it turn, and it doesn't push against you.
+After it has given way, the extra torque stays off until the wheel is back at the target and nearly still. Until then it
+has Mazda's limit.
 
-After it has given way, the extra torque stays off until the wheel is back within 1.4 deg of the target and nearly
-still. Until then it has Mazda's limit.
+The numbers are in [safety.md](safety.md#your-hand).
 
 ## The checks
 
 Every tick checks the message, the speed, the angle sensors, whether the wheel follows, the EPS's own state, our memory
 and our output. Some checks only pause the steering until the input is good again. After others it stays off until the
-car is restarted. The list with thresholds is in [safety.md](safety.md).
+car is restarted: openpilot sees to that, and for some of them the EPS too. The list with thresholds is in
+[safety.md](safety.md).
 
 ## CAN
 
@@ -155,7 +154,7 @@ These bytes of Mazda's are changed:
 |---|---|---|
 | `0x1D11A` | 36 bytes | Torque limit by speed, the copy that Mazda's monitor uses |
 | `0x1FFE4` | 4 bytes | Checksum (CRC-32) over the area with that copy |
-| `0x37ED7`, `0x37F17` | 1 byte each | Two characters of the software ID: `KSD5+3210X+D+00` instead of `KSD5-3210X-C-00` |
+| `0x37ED7`, `0x37F17` | 1 byte each | Software ID: the separator, which it uses three times, and the letter. `KSD5+3210X+D+00` instead of `KSD5-3210X-C-00` |
 | `0x42C78` | 2 bytes | Transmit ID for our fast feedback frame, `0x219` |
 | `0x48C00` | 4 bytes | Pointer to our second entry, the wait after a stop |
 | `0x490CC` | 4 bytes | Pointer to our main entry |

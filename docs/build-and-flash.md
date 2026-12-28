@@ -17,7 +17,7 @@ If you only want angle steering in your car, you don't need any of this. zoompil
 
 | What | Needed for | Notes |
 |---|---|---|
-| Your stock backup | Building, and every test but the spec's | 393216 bytes, sha256 `a7cb3861...6528c` ([in full](../README.md#which-eps)). Any other image is refused |
+| Your stock backup | Building, and most of the tests | 393216 bytes, sha256 `a7cb3861...6528c` ([in full](../README.md#which-eps)). Any other image is refused |
 | sh-elf gcc 15.2.0 and binutils 2.45.1 | The firmware | Another version makes other bytes, and the build refuses them |
 | [sh2a-eps-emu](https://github.com/zoompilot/sh2a-eps-emu) at commit `ead92b4` | The builder and the emulator tests | An emulator of the EPS's processor |
 | Python 3 with pytest, pytest-xdist and numpy | Tests | The builder and the spec use the standard library only |
@@ -99,7 +99,7 @@ repo.
 | `make test-spec` | The control law, on its own | Python |
 | `make test-builder` | The builder has to accept the right image and refuse wrong ones | Backup, compiler, emulator |
 | `make test-emulator` | The compiled code against the spec, tick by tick, also with damaged memory and messages | Backup, compiler, emulator |
-| `make test-flash-driver` | The program that writes the flash, in a simulator | Backup |
+| `make test-flash-driver` | The program that writes the flash: its bytes, and a run in a simulator | Python. The simulator: backup |
 | `make test-boot` | Your image starts in the emulator with the whole EPS, and one with a wrong bit is refused | All of the above, dumps and a recorded drive |
 | `make test` | All that your inputs allow. It says what it skips | |
 | `make check-clean` | No file in the repo has 16 bytes in a row of the stock image | Backup |
@@ -146,3 +146,6 @@ the job.
 
 The same page has "restore stock". It writes your own backup and also takes about 90 seconds. A stock EPS answers with
 the software ID `KSD5-3210X-C-00`, a patched one with `KSD5+3210X+D+00`.
+
+Without your own backup there is no way back to stock with what is in this repo. If you buy a used EPS, look at its
+software ID first. With a `+` in it, a backup you read from it is a patched firmware, not Mazda's.
