@@ -203,7 +203,9 @@ def test_the_divisor_of_the_self_check():
 def test_an_item_without_code_is_refused():
   """v53_en has bits for items that the firmware does not have. A calibration for an image may not set one."""
   row = ROWS["R-S1"]
-  for bit in (C.EN_I, C.EN_A, C.EN_U, C.EN_F, C.EN_V):
+  known = C.EN_J | C.EN_S | C.EN_G | C.EN_K | C.EN_T | C.EN_M
+  assert row["main"]["v53_en"] & ~known == 0
+  for bit in (1 << k for k in range(11) if not known >> k & 1):
     with pytest.raises(ValueError, match="do not exist"):
       C.v6_cal(dict(row, main=dict(row["main"], v53_en=row["main"]["v53_en"] | bit)))
 

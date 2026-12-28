@@ -216,12 +216,16 @@ def good_frame_or_not(rng, ctr, mode, tgt):
 def random_drive(rng, n, gaps=True):
   """Inputs for n ticks of a rough drive: the reference is found, then STANDBY and DRIVE take turns while speed, wheel,
   hands and target wander, and now and then something fails: a frame, a sensor, G, stock's state, the limit table, or
-  (with gaps) stock leaves the controller out for some ticks. "unforeseen": the ticks before gave no sign of it."""
+  (with gaps) stock leaves the controller out for some ticks. "unforeseen": the ticks before gave no sign of it. After
+  half of the gaps the frames go on with DRIVE at once. One drive in four is slow, with the wheel near the end stop."""
   feed = S.Feed()
   spd, th, tgt, hand = rng.randrange(0, 500), rng.randint(-60, 60), 0, 0
+  if rng.random() < 0.25:
+    side = rng.choice((1, -1))
+    spd, th, tgt = rng.randrange(0, 20), side * rng.randint(6400, 7400), side * rng.randint(4000, 4600)
   g = rng.choice([128, 200, 344, 344, 344, 500, 1024])
   drive_from, drive_to = 45, rng.randint(150, 400)
-  gap, fade, burst = 0, 0x400, 0
+  gap, fade, burst, way = 0, 0x400, 0, 0
   out = []
   for t in range(n):
     settle = t < 32
@@ -236,7 +240,7 @@ def random_drive(rng, n, gaps=True):
       burst = rng.randint(1, 60)
     burst = max(burst - 1, 0)
     turn = 0 if settle else rng.randint(-40, 40) if burst else rng.randint(-3, 3)
-    th = max(-7500, min(7500, th + turn))
+    th = max(-7900, min(7900, th + turn))
     inp = A.default_inputs()
     inp.update({"speed_raw": spd, "m_rel": th, "m_abs": th, "sas16": -th + rng.randint(-3, 3), "motor_w": turn * 32,
                 "drv_raw": 0 if settle else max(-32768, min(32767, hand + rng.randint(-60, 60))), "G": g,
@@ -255,9 +259,16 @@ def random_drive(rng, n, gaps=True):
         if rng.random() < chance:
           inp.update(change)
     mode = C.MODE_DRIVE if drive_from <= t <= drive_to else C.MODE_STANDBY
-    tgt = max(-4700, min(4700, tgt + rng.randint(-2, 2))) if mode == C.MODE_DRIVE else tgt
+    if mode == C.MODE_DRIVE:
+      step = 20 if spd < 80 else 6 if spd < 160 else 2
+      if t % 80 == 0:
+        way = rng.choice((-step, 0, 0, step))
+      tgt = max(-4700, min(4700, tgt + rng.randint(min(way, -1), max(way, 1))))
     if feed.due(t) and t >= 30:
-      inp["frame"] = good_frame_or_not(rng, feed.next_ctr(), mode, tgt)
+      ctr = feed.next_ctr()
+      if rng.random() < 0.04:           # a counter that has been before, the last one or an older one
+        ctr = (ctr - rng.randint(1, 3)) & 0xF
+      inp["frame"] = good_frame_or_not(rng, ctr, mode, tgt)
     if gaps and gap == 0 and not settle and rng.random() < 0.003:
       gap = rng.choice([1, 2, 3, 49, 51, rng.randint(1, 100)])
       if rng.random() < 0.5:            # stock's own conditions for leaving it out, seen on the tick before
@@ -267,6 +278,9 @@ def random_drive(rng, n, gaps=True):
     if gap:
       gap -= 1
       fade = 0
+      if gap == 0:
+        drive_from = t if rng.random() < 0.5 else t + 45
+        drive_to = drive_from + rng.randint(60, 300)
       inp.update(called=False, fade_state=0, fade_gain=0, fade_integ=0)
     out.append(inp)
   return out
