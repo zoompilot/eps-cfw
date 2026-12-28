@@ -75,7 +75,8 @@ def test_the_hash_covers_every_file_the_header_is_made_from():
 def test_spec_sha256(tmp_path, monkeypatch):
   """The hash as the generator and the builder may work it out themselves. One byte changed in any of the files changes
   it."""
-  want = hashlib.sha256(b"".join(n.encode() + b"\0" + open(os.path.join(SPEC, n), "rb").read() + b"\0" for n in C.SPEC_FILES))
+  parts = [n.encode() + b"\0" + open(os.path.join(SPEC, n), "rb").read() + b"\0" for n in C.SPEC_FILES]
+  want = hashlib.sha256(b"".join(parts))
   assert C.spec_sha256() == want.hexdigest()
   for name in C.SPEC_FILES:
     (tmp_path / name).write_bytes(open(os.path.join(SPEC, name), "rb").read())

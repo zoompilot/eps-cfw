@@ -28,7 +28,8 @@ def cases(n, seed):
     v = rng.choice(Q.EDGES["v"] + (rng.randrange(601),))
     theta = rng.choice(Q.EDGES["theta"] + (rng.randint(-60000, 60000),) * 6)
     reach = lambda x: -(-x // max(1, min(v, 240)))  # noqa: E731
-    gap = rng.choice((rng.choice((80, 81, 159, 160, 161, 162)), rng.randint(0, 3000), reach(90000) + rng.choice((-1, 0, 1))))
+    gap = rng.choice((rng.choice((80, 81, 159, 160, 161, 162)), rng.randint(0, 3000),
+                      reach(90000) + rng.choice((-1, 0, 1))))
     if rng.random() < .4:
       gap = reach(rng.choice((86400, 115200, 144000))) + rng.choice((-1, 0, 1, 40))
     gap *= rng.choice((1, -1))

@@ -664,7 +664,7 @@ class AngleRef:
     self.set("v53e", en & 0xFF)
     self.set("v53e_hi", en >> 8)
     req = self.rd(C.REQ_WORD, "u16")
-    svc = req if self.st("req_l") else 0            # stock writes this cell anew on every pass, so it takes two looks in a row
+    svc = req if self.st("req_l") else 0            # stock writes this cell on every pass: it takes two looks in a row
     self.set("req_l", int(req != 0))
     scale_off = int(self.rd(C.SPD_SCALE, "u16") != C.SPD_SCALE_OK)
     if scale_off and self.st("scl_l"):              # two looks here too: the verdict is final

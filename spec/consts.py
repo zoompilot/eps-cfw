@@ -374,8 +374,8 @@ SCRUB_HALFWORDS = 64
 RANGE_WORDS_PER_CALL = 8
 
 # ---- stage_v53: modes in which it must not steer -------------------------------------------------------------------
-# The calibration word v53_en switches the items on, one bit each. The bits of items that no longer have code (EN_I,
-# EN_A, EN_U, EN_F, EN_V) are at the end of this file; v6_cal refuses a calibration that sets one.
+# The calibration word v53_en switches the items on, one bit each. The other bits of EN_ALL have no code behind them, and
+# v6_cal refuses a calibration that sets one.
 EN_J = 2                    # end when stock runs the motor in a fallback mode
 EN_S = 4                    # end in service and test modes
 EN_G = 8                    # steer only on assist sets named in set_mask
@@ -385,13 +385,13 @@ EN_M = 128                  # the sub-pages of page TRIM (needs EN_T)
 EN_ALL = 2047               # the bits the firmware accepts
 EN_INHIBIT = 15             # the items that end steering: V53F_* bits 0 to 3
 # state word v53f
-V53F_AUTH_LOST = 1          # not set any more
+V53F_AUTH_LOST = 1          # no code sets it
 V53F_MODE = 2               # stays until power-off
 V53F_SERVICE = 4
 V53F_SET_BAD = 8
 V53F_FINE_BAD = 16          # the fine zero of the motor angle is not plausible
 V53F_LIMP = 32              # stock limits the motor voltage (reported only)
-V53F_AUTH_HELD = 64         # not set any more
+V53F_AUTH_HELD = 64         # no code sets it
 V53F_ALL = 127
 SET_MASK_ALL = 0x7FE        # assist sets 1 to 10. Set 11 is stock's service set.
 V53_WORDS = ("v53_en", "set_mask")

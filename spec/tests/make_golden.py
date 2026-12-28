@@ -71,7 +71,8 @@ def build(name):
     want = (STEER, s) if kind == "allow" else (C.R_SLEW, 0)
     if (log[t][2], log[t][1]) != want:
       raise SystemExit(f"{name}: {kind} {d * G} against {LIMIT}: the model gives {log[t]}, not {want}")
-    notes.append({"tick": t, "kind": kind, "sign": sign, "step_x_g": d * G, "row": LIMIT, "reason": want[0], "slot": want[1]})
+    notes.append({"tick": t, "kind": kind, "sign": sign, "step_x_g": d * G, "row": LIMIT, "reason": want[0],
+                  "slot": want[1]})
     start = t + 5 if kind == "allow" else t + HOLD + STANDBY + 10
   inputs, log = run(name, pokes, start + 60)
   if any((log[k["tick"]][2], log[k["tick"]][1]) != (k["reason"], k["slot"]) for k in notes) or log[-1][2] != STEER:

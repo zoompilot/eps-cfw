@@ -271,7 +271,8 @@ def test_one_changed_word_is_refused(monkeypatch, table):
   good = getattr(K, table)
   assert set(good) == set(C.CAL_DEFAULT if table == "MAIN" else C.CAL6_DEFAULT)
   for k, v in good.items():
-    changed = dict(cal, **{k: off_by_one(v)}) if table == "MAIN" else dict(cal, _cal6=dict(cal["_cal6"], **{k: off_by_one(v)}))
+    word = {k: off_by_one(v)}
+    changed = dict(cal, **word) if table == "MAIN" else dict(cal, _cal6=dict(cal["_cal6"], **word))
     assert k in refused_words(changed), k
     for bad in (dict(good, **{k: off_by_one(v)}), {q: w for q, w in good.items() if q != k}):
       monkeypatch.setattr(K, table, bad)

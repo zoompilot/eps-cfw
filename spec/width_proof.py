@@ -12,8 +12,9 @@ that any step of that line can reach. The bounds come from
   the range of each calibration word (a u16 row counts with 65535),
   the full width of every input word (32768 for an s16), v_raw within 0..SPEED_MAX_RAW, and G within g_min..g_max,
   the ranges of the state words, listed below.
-No rule between two words is used, such as the order of the speed axis. So the proof also holds for a block that was damaged
-inside its ranges and that the rolling sum has not found yet. The model saturates the interpolation fraction for this reason.
+No rule between two words is used, such as the order of the speed axis. So the proof also holds for a block that was
+damaged inside its ranges and that the rolling sum has not found yet. The model saturates the interpolation fraction for
+this reason.
 
 mul_shr needs no row: a 64-bit product of two 32-bit words always fits, and the shifted result is saturated.
 
@@ -289,12 +290,13 @@ PLAIN = [
   # the reports
   ("(C.LAYOUT_VERSION << 4) | ctr, (page << 5) | (self.st(\"id_flags\") & C.ID_BYTE1_MASK)", 1, "bytes 0 and 1",
    max(C.LAYOUT_VERSION << 4 | 15, C.PAGE_LIMIT << 5 | C.ID_BYTE1_MASK), U8),
-  ("b6 |= (f & (C.V53F_SET_BAD | C.V53F_FINE_BAD)) << 1 | (f & C.V53F_LIMP) << 2", 1, "page MOTOR, byte 6 with bits 0-3 and 6",
-   0x4F | (C.V53F_SET_BAD | C.V53F_FINE_BAD) << 1 | C.V53F_LIMP << 2, U8),
+  ("b6 |= (f & (C.V53F_SET_BAD | C.V53F_FINE_BAD)) << 1 | (f & C.V53F_LIMP) << 2", 1,
+   "page MOTOR, byte 6 with bits 0-3 and 6", 0x4F | (C.V53F_SET_BAD | C.V53F_FINE_BAD) << 1 | C.V53F_LIMP << 2, U8),
   ('b6 |= (self.st("v53f") & 7) << 5', 1, "page TRIM, byte 6", 1 | 7 << 5, U8),
   ('(b6 | self.st("set_id") << 1) & 0xFF', 1, "the same with the assist set", 1 | C.SET_MAX << 1 | 7 << 5, U8),
   ("b6 | C.MEAS_PASS << 1", 1, "the same with the pass timer's code", 1 | C.MEAS_PASS << 1 | 7 << 5, U8),
-  ('struct.pack(">h", ssat(rtz(self.st("trim_q16"), 8), C.TRIM_MAX >> 8))', 1, "page TRIM, the trim", C.TRIM_MAX >> 8, S16 - 1),
+  ('struct.pack(">h", ssat(rtz(self.st("trim_q16"), 8), C.TRIM_MAX >> 8))', 1, "page TRIM, the trim",
+   C.TRIM_MAX >> 8, S16 - 1),
   ('self.set("tele_ix", (k + 1) & 7)', 1, "next sub-page", 8, U8),
   ('passed = (self.rd(C.TCNT_1, "u16") - self.rd(C.TICK_T0, "u16")) & 0xFFFF', 1, "pass timer", U16, LIMIT),
   ('((self.cal.u16("rate_row", v) * C.RATE_K_Q16) >> 16) + C.RATE_OFF', 1, "page LIMIT, RATE", U16 * C.RATE_K_Q16, LIMIT),
@@ -304,8 +306,8 @@ PLAIN = [
    3 << 4 | 1 << 6 | 0x80, U8),
 ]
 
-# udiv24 needs a dividend below 2^24. The first two rows belong to rules between calibration words that the firmware works out
-# itself, after it has checked their ranges (cross_ok).
+# udiv24 needs a dividend below 2^24. The first two rows belong to rules between calibration words that the firmware works
+# out itself, after it has checked their ranges (cross_ok).
 _OUT = min(D_MAX, C.STOCK_TABLE_MAX)
 MORE = [
   ("release and hand-over: dividend for udiv24", _OUT + hi("rl_release_d") - 1, C.UDIV24_MAX - 1),
