@@ -64,7 +64,7 @@ def test_listing():
         try:
             asm = Assembler(); asm.syms = {}
             w = asm.encode(smn, sops, a, True)
-        except AsmError as e:
+        except AsmError:
             stats['skip_enc'] += 1; continue
         got = int.from_bytes(IMG[a:a + 2], 'big')
         if len(w) == 1 and w[0] == got: stats['ok'] += 1; stats['ok_' + smn] += 1

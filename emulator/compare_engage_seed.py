@@ -26,7 +26,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pair as P  # noqa: E402
-from pair import C, E  # noqa: E402
+from pair import C  # noqa: E402
 import engage_seed as ES  # noqa: E402
 
 LIMIT, FRAMES, FRESH, SLOW, FAST = C.DEB_LIMIT, C.SEED_K_FRAMES, C.SEED_FRESH_TICKS, C.GATE_SPEED_MIN, C.GATE_SPEED_MAX

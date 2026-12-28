@@ -7,8 +7,8 @@ See the LICENSE.md file in the root directory for more details.
 
 # What protects the driver
 
-This page says what the code does. It isn't a safety assessment. The numbers come from `spec/consts.py`,
-`spec/v6_rows.json` and the calibration, and the last two sections say what is not covered.
+This page says what the code does. It isn't a safety assessment. The numbers come from `spec/consts.py`
+and `spec/calibration.py`, and the last two sections say what is not covered.
 
 A tick is 4 ms. Steps are explained in [how-it-works.md](how-it-works.md), codes in [protocol.md](protocol.md#reasons).
 

@@ -12,7 +12,6 @@ The image builder runs two more on the finished image, addresses.py and disasm_c
 
 usage: EPS_SPEC_DIR=... python3 -I build_checks.py OUTDIR
 """
-import hashlib
 import os
 import re
 import struct

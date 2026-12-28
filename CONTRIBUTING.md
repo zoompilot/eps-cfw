@@ -30,9 +30,9 @@ In this order:
 
 1. **Read why it is as it is** in [decisions.md](docs/decisions.md), and what it protects in
    [safety.md](docs/safety.md).
-2. **Change the spec**: `spec/reference_model.py`, and constants in `spec/consts.py`. Add a test in `spec/tests/` that
+2. **Change the spec**: `spec/reference_model.py`, constants in `spec/consts.py`, the tune in `spec/calibration.py`. Add a test in `spec/tests/` that
    fails without your change. Run `make test-spec`. The recorded runs in `spec/tests/golden/` will differ.
-   `spec/tests/gen_golden6.py` records them again: look at every difference and explain it.
+   `spec/tests/make_golden.py` records them again: look at every difference and explain it.
 3. **Change the C** in `firmware/src/`: the function with the same name, with the same steps. Run `make cave`.
 4. **Compare the two** with `make test-emulator`. It has to find no difference, with damaged inputs too.
 5. **Update the pins** that refuse your build (next section), and run `make image` and `make test`.
@@ -46,8 +46,8 @@ Some checks compare the build with fixed values, so that nothing changes without
 | What is fixed | Where | You meet it when |
 |---|---|---|
 | Every byte of region 1 | Two hashes in `firmware/checks/region1_pin.py`, and the same two again in `builder/`. Search for `b83708f0` and `d3fe5842` | You change `controller.c`, `arith.c`, `engage_seed.c` or an entry, or use another compiler |
-| Raised torque, its table, the enabled checks and the main calibration | `builder/limit_tables.py`, and a JSON file in `builder/` with every word of the main calibration | You change a calibration value or `spec/v6_rows.json` |
-| The spec that the C was generated from | The header made by `make cave` | You edit `spec/consts.py` and don't run `make cave` again |
+| Raised torque, its table, the enabled checks and the main calibration | `spec/confirmed_cals.py`, `builder/limit_tables.py`, `builder/image_values.py` and `builder/reference_main_calibration.json` | You change a value in `spec/calibration.py` |
+| The spec that the C was generated from | The header made by `make cave` | You edit a file in `spec/` and don't run `make cave` again |
 | One image for each BUILD and CAL_ID | `builder/image_register.jsonl` | You build other code with the same calibration |
 | The finished image | The sha256 in the [README](README.md) | Any change |
 

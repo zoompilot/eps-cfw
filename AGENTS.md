@@ -12,8 +12,8 @@ you change code, and say what you didn't test.
 
 ## Layout
 
-- `spec/`: the control law in Python. `reference_model.py` is the law, `consts.py` has all constants, `v6_rows.json` the
-  torque line
+- `spec/`: the control law in Python. `reference_model.py` is the law, `consts.py` has the constants, `calibration.py` the
+  tune, `confirmed_cals.py` its second copy
 - `firmware/src/`: the C, one function per spec method. `firmware/cave_regions.py`: where it goes. `firmware/build.sh`:
   build and its checks
 - `builder/`: stock image plus our code gives the image, with checks

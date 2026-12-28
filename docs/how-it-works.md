@@ -93,8 +93,8 @@ The checks use the angle without this correction.
 | 37 | 60 | 50 % | 67 % |
 | 65 and up | 105 and up | 50 % | 50 % |
 
-100 % is Mazda's highest lane keep limit, 1724 of the EPS's own output units. The line is `G4_1850` in
-[`spec/v6_rows.json`](../spec/v6_rows.json).
+100 % is Mazda's highest lane keep limit, 1724 of the EPS's own output units. The line is `ceil6` in
+[`spec/calibration.py`](../spec/calibration.py).
 
 It's a ceiling. The loop only asks for what the angle needs, and the angle limits don't go up with it. So the car can
 hold a turn better, but openpilot can't ask for a sharper one.

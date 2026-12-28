@@ -597,7 +597,7 @@ def run_exceptions_and_fcu_errors(bl, check):
                 if kind == 'program': m.write_page(0x10000, bytes(range(256)))
                 else: m.erase(0x10000, 0x10000)
                 check(f'vector {vec} during {kind}', False, 'returned'); continue
-            except Spin as x:
+            except Spin:
                 f = m.fcu
                 ok = (m.vec_fetches and 0xFFF80000 <= m.vec_fetches[0][1] < 0xFFF80800 and f.fentryr == 0 and f.busy_until is None
                       and (f.resets >= 1 if kind == 'hung erase' else f.resets == 0))
