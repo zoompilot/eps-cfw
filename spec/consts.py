@@ -505,7 +505,6 @@ AST_DB = 3 * A_PER_DEG      # stage_assist: within 3 deg of straight ahead there
 # the lowest of its own ceiling (ceil6), the word stock computed from that table, and d_max.
 QUAL_SETS = 0x07FE          # assist sets the code accepts in raise_mask: 1 to 10
 STK_FLOOR = 862             # stock's limit from 50 km/h up; no ceiling is ever taken lower
-D_LIMIT_V6_MAX = STOCK_OUT_CLAMP    # 2208: no ceiling and no word of a limit table may be larger
 # Tables over speed in this part have their own knots, fixed in code: 20, 40, 45, 60, 80, 120 km/h.
 AXIS6 = (40, 80, 90, 120, 160, 240)
 RECIP6 = (1638, 6552, 2184, 1638, 819)          # 65520 / width of each segment, exact

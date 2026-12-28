@@ -73,6 +73,10 @@ EXPECTED = {
   "TC_FRAC_Q8": 179, "TC_KW": 2, "TC_V0": 12, "TC_W": 16, "AST_DB": 480,
   "TRIM_V_LEARN": 110, "TRIM_W": 16, "TRIM_T": 77, "TRIM_SLOT": 300, "TRIM_K_TAU": 26, "TRIM_SLEW": 210,
   "TRIM_MAX": 16 << 16, "TRIM_V0": 80, "TRIM_K_RECIP": 1093, "TRIM_Q15": 1 << 15,
+  # the raised torque: its limits, the envelope, the runaway checks and the second computation
+  "D_LIMIT_V6_MAX": 2208, "MON6": (12818, 9031, 8157, 5535, 5296, 5296), "SEAM_LAG": 4, "BACK_A": 220,
+  "TWIN_MARGIN_A": 160, "AW_EV": 90000, "TC_HT": 250, "TC_HD": 4, "TC_WA_OFF": 0x7FFF, "WARN_HOLD": 640,
+  "CLAMP_SPEED_MARGIN_RAW": 4, "SEC_TURN16": 6400, "FAC_K": 1654, "FAC_KL": 552, "FAC_G_MIN": 64, "FAULT_LKAS": 0x200,
   # the rules between calibration words, in the order in which cross_ok tests them
   "CROSS_RULES": ("spd_axis_order", "spd_recip", "ff_knee_recip", "g_pair", "release_bound", "hand_over", "ffcap_le_auth",
                   "taper_le_cap", "clamp_le_cap", "cap_slope", "auth_at_limit", "spd_axis_fixed"),
