@@ -312,6 +312,7 @@ TARGET_BITS = 14            # P_P8 bits 1:0 and P_PA: 0.1 deg, the sign and zero
 # stock mode. 0x219 is the highest free ID below the extended frames panda sends in the radar race (base 0x21A): those
 # hold back every higher ID for up to 50 ms, and panda stops commanding angles without this message.
 ADDR_FB_FAST = 0x219
+ADDR_FB_FAST_STOCK = 0x6B2  # the ID that stock's table has in that place
 ADDR_FB_SLOW = 0x6B3
 LAYOUT_VERSION = 5          # 0x6B3 byte 0, high nibble
 TX_FAST_PERIOD = 3
@@ -1019,6 +1020,7 @@ CAL6_RULES = ([(CAL6_MAGIC, 0), (0, 0xFFFFFFFF), (0, 0xFFFFFFFF)] + [(1, D_LIMIT
 # The default is for tests: stock's torque limit, with the end of the raise at 110 km/h as in the recorded drives.
 CAL6_DEFAULT = dict(calibration.CALIBRATIONS["K-S0"]["cal6"], v_end=220)
 V6_IMAGE_NO = calibration.IMAGE_NO      # part of rl6[0], so that two images never share a calibration ID
+V6_ROW_SET = "G4_1850"                  # the name of the raised limit table (calibration.ROM_R_VALS); the builder knows it too
 
 
 def wrap32(x):
@@ -1173,7 +1175,6 @@ def v6_cal(name):
     raise ValueError(f"v53_en {cal['v53_en']:#x}: the items of the bits {no_code:#x} do not exist")
   cal["_cal6"] = cal6_values(row["cal6"])
   udiv_rule(cal)
-  cal.update(RETIRED_WORDS, _tags={})       # to remove at the merge
   return cal, cal["_cal6"]
 
 
@@ -1206,6 +1207,11 @@ def car_refusals(cal):
     out.append(("no tracking self-check", ["tc_n"]))
   return out
 
+
+# ---- where the raised ceiling is above the limit table ---------------------------------------------------------------
+# calibration -> (the raw speeds where it is, by how much at most). The builder works both out again. None is: the ceiling
+# is always the lower of the two, so our own limit is what holds the torque.
+V6_ROM_EXCEED = {name: ((), 0) for name in V6_CALS}
 
 # ---- which image may go into a car ---------------------------------------------------------------------------------
 # A raised image is for a car only if its SHA-256 stands in both tables: the hold is lifted for it, and its largest
@@ -1309,64 +1315,3 @@ def v6_asserts():
     if c6["tc_wa"] != TC_WA_OFF:            # away_v6 takes 7/8 of the table for "at the limit"
       assert all(100 * a >= 88 * b for a, b in zip(ceiling, table)), (name, "a ceiling under 0.88 of the table")
   return True
-
-# ---- to remove at the merge ----------------------------------------------------------------------------------------
-# Names that builder/, firmware/gen/ and emulator/ still ask for and that spec/ itself does not need: switches that are
-# always on, items without code, retired calibration words and old spellings.
-REV27_LAW = REV27_LAYOUT = REV30 = REV31 = REV32 = REV33 = REV6 = FF_CLAMP_AUTH = SLEW_MON = True
-V6_STEPS = frozenset((7,))
-V6_ROW_SET = "G4_1850"
-V6_ROM_EXCEED = {name: ((), 0) for name in V6_CALS}
-V6_LITERALS_BASE = {a: R2_LITERALS[a] for a in (0x4E110, 0x4D0F4, 0x4D21C, 0x4DA1C, 0x4DE68, 0x4E14C, 0x4E7FC, 0x4E120)}
-BUILD_ID_V6, BUILD_ID_53, AUTH_LOST_BELOW, AUTH_LOST_BELOW_V6 = BUILD_ID, 0x15, 2560, 2560
-CAL_RESERVE = 0
-EN_I, EN_A, EN_U, EN_F, EN_V = 1, 64, 256, 512, 1024
-AUTH_FULL, AUTH_REGAIN_N, AUTH_REGAIN_SHORT_N = 8800, 250, 2
-V53F_LATCHES = V53F_AUTH_LOST | V53F_MODE | V53F_AUTH_HELD
-MEAS_LAG_A, MEAS_OFF, MEAS_CONF, MEAS_LAG_F = 11, 12, 13, 14
-FP_X8, FP_LEAK = 4096, 6
-KV53_Q16 = (6400, 6400, 4800, 0, 4200, 5400)
-TRIM_V_LEARN_A, I_FAST_E_A_U = 40, 80
-UNWIND_RET = 0x4D9BE
-TC_BAND_A_V52 = (3200, 1600, 800, 480, 320, 240)
-ADDR_FB_FAST_STOCK = 0x6B2
-PAGE_TBAR = 4
-PAGE_SEQ, PAGE_SEQ_32 = (2, 3, 1, 2, 3, 1, 5, 0), PAGE_CYCLE
-ID_AUTH_CLIP = ID_AT_LIMIT
-FLAG_WOP_LPF, FLAG_FF_CAP = 1, 2
-LAW_MIN_GAP = 3
-BLEND_BOUND = 503316480
-DEAD_27_DERIVED = ("law_s01_q16", "law_s23_q16")
-DEAD_28_SCALARS = ("flags", "global_scale_q16", "mm_kt_q16", "lock_a", "law_hi", "law_latch_n")
-DEAD_28_TABLES = ("kff_q16",)
-DEAD_28_YLD = ("hands_t_off", "hands_n_on", "hands_n_off", "eng_q8")
-CAL_BOUNDS["lock_a"] = (1, 490 * A_PER_DEG, "")
-RETIRED_WORDS = {"law_t0": 435, "law_t1": 512, "law_t2": 512, "law_t3": 640, "law_shelf_q16": 16384, "law_floor_q16": 0}
-
-
-def v53_on():
-  return True
-
-
-def trim_on():
-  return True
-
-
-def page_seq():
-  return PAGE_CYCLE
-
-
-def rl_q10_of(cal):
-  return cal["rl_q10"]
-
-
-def v6_literals():
-  return {**V6_LITERALS_BASE, CLAMP_WORD: R2_LITERALS[CLAMP_WORD]}
-
-
-def set_rev6(on, steps=None):
-  assert on
-
-
-def set_rev33(on):
-  assert on

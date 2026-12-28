@@ -33,6 +33,7 @@ if [ -d "$OUT" ] && [ ! -f "$OUT/cflags.txt" ] && [ ! -f "$OUT/cave.elf" ] && [ 
   echo "$OUT is not empty and not from an earlier build: choose another folder" >&2; exit 2
 fi
 rm -rf "$OUT"; mkdir -p "$OUT/src" "$OUT/rtl"; OUT=$(cd "$OUT" && pwd)
+: > "$OUT/cflags.txt"                  # marks the folder as ours, also if the build stops early
 S=$OUT/src
 
 # ---- 1. generate the constants from the spec, and compile ----

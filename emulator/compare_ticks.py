@@ -37,7 +37,7 @@ from pair import A, C, E  # noqa: E402
 
 sys.path.insert(0, os.path.join(E.ROOT, "spec", "tests"))
 import scenarios as S  # noqa: E402
-from scenarios33 import set_cells  # noqa: E402
+from helpers import set_cells  # noqa: E402
 
 CELLS = {"slot": (C.SLOT, "s16"), "damping": (C.DAMP_CELL, "s16"), "request": (C.RQ_CELL, "s16"), "fault word": (C.FAULT_WORD, "u16"),
          "fade gain": (C.FADE_GAIN, "s16")}

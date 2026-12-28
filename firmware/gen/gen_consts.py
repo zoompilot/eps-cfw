@@ -158,9 +158,9 @@ def check_spec():
                                                        C.PAGE_LAW, C.PAGE_SPEED, C.PAGE_IDENT)),
     "the range of h_dmin": (C.CAL_BOUNDS["h_dmin"][:2], (0, 64)),
     "the range of law_stock_n": (C.CAL_BOUNDS["law_stock_n"][:2], (1, 350)),
-    "the upper limits of rl_q10, lock_a, cap_a, taper_zero_a": (
-      tuple(C.CAL_BOUNDS[k][1] for k in ("rl_q10", "lock_a", "cap_a", "taper_zero_a")),
-      (C.RL_Q10_MAX, 490 * deg, 480 * deg, 480 * deg)),
+    "the upper limits of rl_q10, cap_a, taper_zero_a": (
+      tuple(C.CAL_BOUNDS[k][1] for k in ("rl_q10", "cap_a", "taper_zero_a")),
+      (C.RL_Q10_MAX, 480 * deg, 480 * deg)),
     "the place of sum_fix": (C.CAL_OFFSETS["sum_fix"][0], C.CAL_LENGTH - 2),
     "the end of the calibration": (C.CAL_ADDR + C.CAL_LENGTH, C.CAVE_END + 1),
     "the number of call literals": (len(C.R2_LITERALS), 24),
