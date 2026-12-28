@@ -141,7 +141,7 @@ class Reports:
       (C.SEED_HOOK_LITERAL, 4, f"engage hook literal {C.SEED_HOOK_STOCK:#010x} -> {ent['engage']:#010x}, called at "
        f"{C.SEED_CALL_SITE:#x}"),
       (C.HOOK_LITERAL, 4, f"main hook literal {C.LKAS_OUTPUT:#010x} -> {ent['main']:#010x}"),
-      (C.TX_ID_SITE, 2, f"transmit ID table, entry {C.TX_HANDLE_FAST}: {C.ADDR_FB_FAST_31:#x} -> {C.ADDR_FB_FAST:#x}"),
+      (C.TX_ID_SITE, 2, f"transmit ID table, entry {C.TX_HANDLE_FAST}: {C.ADDR_FB_FAST_STOCK:#x} -> {C.ADDR_FB_FAST:#x}"),
       (0x5FF80, 2, f"16-bit sum {S.u16(self.stock, 0x5FF80):#06x} -> {S.u16(img, 0x5FF80):#06x}"),
       (0x5FFFE, 2, "complement of the validity key (stock)")]
     if letter != LT.LETTER_STOCK:

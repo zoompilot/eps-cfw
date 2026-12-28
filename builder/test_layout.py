@@ -116,7 +116,7 @@ class CallLiterals(F.ImageTest):
         self.refuse_cave("4.43", self.word(TAIL_WORD, value), contains=hex(TAIL_WORD))
 
   def test_word_of_another_region_names_the_tail(self):
-    at = min(a for a, row in CR.V6_LITERALS_BASE.items() if row[0] == "g_ok")
+    at = min(a for a, row in CR.V6_LITERALS.items() if row[0] == "g_ok")
     self.refuse_cave("4.43", self.word(at, CR.R1T_ORG), contains=hex(at))
 
   def test_engage_entry_names_region_3(self):

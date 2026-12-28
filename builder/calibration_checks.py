@@ -138,7 +138,7 @@ class CalibrationChecks:
             "seed_n_cmp": ~parsed["seed_n"] & 0xFFFF}
     values = [n for n, *_ in C.CAL_LAYOUT if n not in want and n not in COMPUTED]
     # a calibration may leave rl_q10 open; the spec then derives it
-    want.update({n: C.rl_q10_of(cal) if n == "rl_q10" else cal[n] for n in values})
+    want.update({n: cal[n] for n in values})
     bad = [n for n, v in want.items() if as_list(parsed[n]) != as_list(v)]
     self.need(not bad, "5.5", "every field parsed back equals the calibration; derived fields equal our own computation",
               f"mismatch in {bad}", f"{len(values)} values, {len(derived)} derived, {len(HEADER)} header fields")

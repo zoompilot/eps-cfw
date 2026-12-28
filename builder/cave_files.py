@@ -305,7 +305,7 @@ class CaveFiles:
     try:
       CR.check_regions([(CR.R1_ORG, self.cave_blob), (CR.R2_ORG, self.r2.blob), (org, blob),
                         (CR.R4_ORG, self.read_cave_file("cave4.bin", "4.45"))], C,
-                       syms2={**r2_and_r4, **self.r3.syms}, strict=True, r3=True)
+                       syms2={**r2_and_r4, **self.r3.syms}, strict=True)
     except CR.CaveRegionError as e:
       bad.append(str(e))
     self.need(not bad, "4.43",
@@ -400,7 +400,7 @@ class CaveFiles:
     want = {"CAL_ADDR": C.CAL_ADDR, "CAL_VERSION": C.CAL_VERSION, "CAL_LENGTH": C.CAL_LENGTH,
             "CAL_MAGIC": int.from_bytes(magic, "big") if isinstance(magic, bytes) else magic,
             # region 1 writes an older build id into the identification page; region 2 overwrites it with the real one
-            "BUILD_ID": C.BUILD_ID_R1, "BUILD_ID_V53": getattr(C, "BUILD_ID_53", None), "BUILD_ID_V6": C.BUILD_ID,
+            "BUILD_ID": C.BUILD_ID_R1, "BUILD_ID_V6": C.BUILD_ID,
             "R1T_ORG": CR.R1T_ORG, "R1T_END": CR.R1T_END, "R1_CODE_END": CR.R1_ORG + CR.R1_CODE_LEN,
             "CLAMP_WORD": min(CR.V6_IN_R1T),
             "R2_ORG": CR.R2_ORG, "CAL53_ADDR": CR.CAL53_ADDR, "R3_ORG": self.r3_org, "R3_END": CR.R3_END,

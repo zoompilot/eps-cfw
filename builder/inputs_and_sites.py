@@ -183,14 +183,14 @@ class InputsAndSites:
     ids = [S.u16(st, TXID_TABLE + 2 * i) for i in range(7)]
     loads = [a for a in range(0x8000, SIZE, 2) if st[a] >> 4 == 0xD and pc_literal(st, a) == TXID_LIT]
     named = [a for a in S.find_all(st, struct.pack(">I", TXID_TABLE)) if a % 2 == 0]
-    old, new = C.ADDR_FB_FAST_31 << 2, C.ADDR_FB_FAST << 2
+    old, new = C.ADDR_FB_FAST_STOCK << 2, C.ADDR_FB_FAST << 2
     self.need(S.u32(st, TXID_LIT) == TXID_TABLE and loads == [0x38C36] and S.u16(st, 0x38C36) == 0xD260
               and named == [TXID_LIT] and S.u16(st, TXID_READER) == 0x0D2D
               and C.TX_ID_SITE == TXID_TABLE + 2 * C.TX_HANDLE_FAST and st[C.TX_ID_SITE:C.TX_ID_SITE + 2] == C.TX_ID_STOCK
               and S.u16(st, C.TX_ID_SITE) == old and ids.count(old) == 1 and all(i & 0xE003 == 0 for i in ids)
               and new not in ids and C.TX_ID_PATCH == new.to_bytes(2, "big") and 0 < C.ADDR_FB_FAST < 0x800, "2.14",
               f"transmit ID table {TXID_TABLE:#x}: "
-              f"entry {C.TX_HANDLE_FAST} at {C.TX_ID_SITE:#x} is {C.ADDR_FB_FAST_31:#x}; "
+              f"entry {C.TX_HANDLE_FAST} at {C.TX_ID_SITE:#x} is {C.ADDR_FB_FAST_STOCK:#x}; "
               f"the new ID {C.ADDR_FB_FAST:#x} is not in it yet", f"table {[hex(i) for i in ids]}",
               f"{[hex(i >> 2) for i in ids]}; {C.TX_ID_SITE:#x}: {C.TX_ID_STOCK.hex()} -> {C.TX_ID_PATCH.hex()}")
 

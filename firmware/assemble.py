@@ -84,16 +84,14 @@ def main():
     regions.append(region(f"r{k}", b.define(f"R{k}_ORG"), file, b.read(file), end_limit=b.define(f"R{k}_END")))
   in_tail = [w for w, row in changed.items() if row["new_symbol"] == "stage_clamp_v6"]
   spec = os.environ["EPS_SPEC_DIR"]
-  of_consts = next(line.split()[-1] for line in b.header.splitlines() if "consts.py sha256" in line)
-  now = {f: sha(open(os.path.join(spec, f), "rb").read()) for f in ("consts.py", "reference_model.py")}
+  spec_sha = next(line.split()[-1] for line in b.header.splitlines() if "spec sha256" in line)
   doc = {
     "regions": regions,
     "tail": {"function": "stage_clamp_v6", "org": b.define("R1T_ORG"), "length": len(tail), "sha256": sha(tail),
              "end_limit": b.define("R1T_END")},
     "tail_literals": {w: changed[w] for w in in_tail},
     "literals": {w: row for w, row in changed.items() if w not in in_tail},
-    "spec": {"gen_consts_consts_sha256": of_consts, **{f"{f}_sha256_at_build": h for f, h in now.items()},
-             "spec_dir": spec},
+    "spec": {"sha256": spec_sha, "spec_dir": spec},
   }
   with open(b.path("regions.json"), "w") as f:
     json.dump(doc, f, indent=1)

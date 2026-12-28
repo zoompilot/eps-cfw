@@ -85,9 +85,7 @@ V6_STOCK_WRITES = {0xFFF81048: (2, ("hit_v6",)), 0xFFF85066: (2, ("write_permit_
 V6_SR = ("hit_v6", 2)                 # the only function that writes SR, twice: interrupts off around stock's fault word
 
 # Older names for parts of the table above, which builder/ and emulator/ use.
-R2_LITERALS_V53 = {a: row for a, row in CALL_LITERALS.items() if row[2].endswith("_v53")}
-V6_LITERALS = {a: row for a, row in CALL_LITERALS.items() if a not in R2_LITERALS_V53}
-V6_LITERALS_BASE = {a: row for a, row in V6_LITERALS.items() if a not in TO_TAIL}
+V6_LITERALS = {a: row for a, row in CALL_LITERALS.items() if not row[2].endswith("_v53")}
 V6_IN_R1T, V6_IN_R4, V6_IN_R2 = frozenset(TO_TAIL), frozenset(TO_REGION4), frozenset(V6_LITERALS) & frozenset(TO_REGION2)
 R3_ORGS = (R3_ORG,)
 
@@ -100,14 +98,6 @@ def r2_lits(C=None):
 def v6_lits(C=None):
   """The rows whose function ends in _v6, and the two with other names (mul_shr14_env, sec_check)."""
   return dict(V6_LITERALS)
-
-
-def rev33(C=None):
-  return True
-
-
-def rev6(C=None):
-  return True
 
 
 def guards3(r3_org):
@@ -211,11 +201,10 @@ def check_tail(r1, strict):
           f"words of region 1's tail that name regions 2 to 4: {_hex(out)}; want its last word alone, naming region 3")
 
 
-def check_regions(regions, C=None, syms2=None, strict=False, r3=True):
+def check_regions(regions, C=None, syms2=None, strict=False):
   """Refuse regions that do not fit together. Every aligned word of region 1 that names the window of region 2, 3 or 4 has
   to point at code there. strict (the image builder): these words are exactly the rows of CALL_LITERALS, and with syms2
-  ({name: address}) each one names its function. A caller that puts only some regions into flash is refused; r3 is not
-  used any more."""
+  ({name: address}) each one names its function. A caller that puts only some regions into flash is refused."""
   orgs = [o for o, _ in regions]
   _need(orgs == [R1_ORG, R2_ORG, R3_ORG, R4_ORG], f"regions at {[hex(o) for o in orgs]}; want regions 1 to 4 at "
         f"{R1_ORG:#x}, {R2_ORG:#x}, {R3_ORG:#x} and {R4_ORG:#x}. A call into a missing one would run erased flash")

@@ -101,8 +101,7 @@ def entries_in_place(b):
 
 def generated_from_this_spec(b):
   """gen_consts.h was made from the spec that is on disk now, and has the layout of cave_regions.py."""
-  sha = hashlib.sha256(open(os.path.join(SPEC, "consts.py"), "rb").read()).hexdigest()
-  need(f"consts.py sha256 {sha}\n" in b.header, "gen_consts.h was made from another spec/consts.py")
+  need(f" * spec sha256 {C.spec_sha256()}\n" in b.header, "gen_consts.h was made from another spec")
   CR.layout(C)
   CR.layout6(C)
   for name in ("R1T_ORG", "R1T_END", "R2_ORG", "R2_END", "CAL53_ADDR", "R3_ORG", "R3_END", "CAL6_ADDR", "CAL6_LENGTH",
