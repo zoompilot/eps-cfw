@@ -505,7 +505,6 @@ AST_DB = 3 * A_PER_DEG      # stage_assist: within 3 deg of straight ahead there
 # the lowest of its own ceiling (ceil6), the word stock computed from that table, and d_max.
 QUAL_SETS = 0x07FE          # assist sets the code accepts in raise_mask: 1 to 10
 STK_FLOOR = 862             # stock's limit from 50 km/h up; no ceiling is ever taken lower
-L_FALLBACK = STK_FLOOR
 D_LIMIT_V6_MAX = STOCK_OUT_CLAMP    # 2208: no ceiling and no word of a limit table may be larger
 # Tables over speed in this part have their own knots, fixed in code: 20, 40, 45, 60, 80, 120 km/h.
 AXIS6 = (40, 80, 90, 120, 160, 240)
@@ -1266,7 +1265,7 @@ def v6_asserts():
   assert STK_FLOOR == min(STOCK_LIM_VALS)
   assert all(r * (b - a) == 65520 for r, a, b in zip(RECIP6, AXIS6, AXIS6[1:]))
   assert min(MON6) >= MON_LIM and all(jerk5_ok(v, interp6(MON6, v)) for v in speeds)
-  # slew_ok_v6 reads MON6 with one shared multiplication: four falling segments, then flat, no product above 2^31
+  # MON6, the upper bound of rl6: four falling segments, then flat, no product above 2^31
   assert all(a > b for a, b in zip(MON6[:4], MON6[1:])) and MON6[4] == MON6[5] and RECIP6[0] == RECIP6[3]
   assert (MON6[0] - MON6[4]) * 65520 < 1 << 31
   # the envelope: the slope of ENV_K_T never takes the torque to 0 before its edge
@@ -1306,7 +1305,7 @@ def v6_asserts():
     assert all(a <= b for a, b in zip(ceiling, table)), (name, "a ceiling above the image's own table")
     if c6["stage"] == 0:                    # stock's limit: at most 2 units under it, each of two roundings one
       assert all(0 <= stock_limit_fw(v) - ceiling[v] <= 2 for v in speeds), name
-    # the slew limit stays under the monitor's, also when the monitor reads its row up to SEAM_LAG speed counts lower
+    # rl6 stays under MON6, also with MON6 read up to SEAM_LAG speed counts lower
     assert all(interp6(c6["rl6"], v) <= interp6(MON6, max(v - SEAM_LAG, 0)) for v in speeds), name
     if c6["tc_wa"] != TC_WA_OFF:            # away_v6 takes 7/8 of the table for "at the limit"
       assert all(100 * a >= 88 * b for a, b in zip(ceiling, table)), (name, "a ceiling under 0.88 of the table")
