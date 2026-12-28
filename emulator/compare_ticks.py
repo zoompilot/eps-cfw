@@ -5,21 +5,24 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-V6: the compiled cave against the Python reference, call for call, in a seeded closed loop with the image's own calibration blocks.
-Compared after each call: the whole state block, the output, both torque cells, the fault word, the fade gain and the frames (ticks.Pair).
+The compiled controller against the reference model, call for call, on simulated drives with random events and the release's calibration.
+Compared after each call: the whole state block, the output, both torque request cells, the fault word, the fade gain, every store and
+the CAN frames (pair.py). Exit 1 on any difference.
 
-usage: V6=1 EPS_SPEC_DIR=<spec> SH2A_EMU=... EPS_STOCK_IMAGE=... python3 compare_ticks.py OUTDIR FIRST RUNS TICKS [--clean] [--focus F] [--plant P] [--set N]
-  OUTDIR   a V6 build of build.sh; FIRST, RUNS: the seeds; TICKS: length of a run (250 a second)
-  --clean  healthy inputs only: then no check of V6 may note a wrong tick either
-  --focus  one kind of damage held for the whole run: raise_end (105 to 118 km/h, a low factory limit word), rel0 (release step 0 after
-           an end), request (a torque cell stays wrong), first_miss (two wrong outputs close together); default slow
-  --set    the car's assist set, 1 to 10 (default 5)
-  --plant  the reference is changed on purpose (turn, window, limit): the comparison has to find it (exit 1)
+  compare_ticks.py [OUTDIR [FIRST RUNS TICKS]] [--clean] [--focus F] [--set N] [--plant P]
+    OUTDIR   a build of firmware/build.sh (default firmware/out/cave)
+    FIRST    the first seed (default 1), RUNS the number of seeds (default 15), TICKS the calls in a run, 250 a second (default 3000)
+    --clean  healthy inputs only; then no safety check may note a wrong call either
+    --focus  one kind of damage held for the whole run: raise_end (105 to 118 km/h, where the raised torque ends, with a low factory
+             limit word), rel0 (release step 0 while not steering), request (a torque request cell stays wrong), first_miss (two wrong
+             outputs close together)
+    --set    the car's assist set, 1 to 10 (default 5)
+    --plant  the reference is changed on purpose in one place (turn, window, limit) and the comparison has to find it
 
-Speeds 0 to 160 km/h, targets past the clamp, a wheel that lags, is held or runs off, a hand, missed calls. Without --clean also
-damaged state words, limit words, torque cells, scale and request words and calibration bytes.
-Known limit: the law writes the output after a planted output word and before the check reads it, so this run doesn't exercise the output
-check's own branches (compare_output_check.py does). Exit 1 on any difference.
+The drives: 0 to 160 km/h, targets beyond the clamp, a wheel that lags, is held or runs off, a hand on the wheel, missed calls. Without
+--clean also damaged state words, limit words, torque request cells, scale and request words and calibration bytes.
+Known limit: the controller writes the output after a damaged output word is put in and before the output check reads it, so this run does
+not reach the output check's own branches. compare_output_check.py does.
 """
 import argparse
 import collections
@@ -28,16 +31,17 @@ import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-_argv, sys.argv = sys.argv, sys.argv[:1]
-import pair as TK  # noqa: E402
+import pair as P  # noqa: E402
+from pair import A, C, E  # noqa: E402
+
+sys.path.insert(0, os.path.join(E.ROOT, "spec", "tests"))
 import scenarios as S  # noqa: E402
 from scenarios33 import set_cells  # noqa: E402
-from pair import A, C, E  # noqa: E402
-sys.argv = _argv
 
 CELLS = {"slot": (C.SLOT, "s16"), "damping": (C.DAMP_CELL, "s16"), "request": (C.RQ_CELL, "s16"), "fault word": (C.FAULT_WORD, "u16"),
          "fade gain": (C.FADE_GAIN, "s16")}
 WORDS = [f for f, (_, k) in C.STATE_FIELDS.items() if k != "b8" and f != "magic"]
+# state words that get half of the bit flips: the counters and notes of the safety checks, and what they are compared with
 OFTEN = ("sec_i", "sec_h", "sec_p", "sec_n", "ow_n", "rb_n", "rq_n", "fp_b", "fp_b", "lim6", "lo6", "scl_l", "req_l", "i_q16", "slot_consumed",
          "mon_slot", "rl_rel_slot")
 FOCI, PLANTS = ("slow", "raise_end", "rel0", "request", "first_miss"), ("turn", "window", "limit")
@@ -48,6 +52,7 @@ def s16(x):
 
 
 def reference(plant):
+  """the reference model, or a wrong one: the turn or the window of a safety check off by one, or the limit 1 count lower"""
   class Ref(A.AngleRef):
     def sec_check(self, v):
       if plant == "turn":
@@ -63,7 +68,7 @@ def reference(plant):
 
 
 def damage(r, ref, inp):
-  """one random damage put into this tick; returns what may follow close behind it"""
+  """one random damage put into this call; returns what may follow close behind it"""
   q, f = r.randrange(9), r.choice(WORDS if r.random() < .5 else OFTEN)
   bits = 8 * A.SIZE[C.STATE_FIELDS[f][1]]
   if q < 3:
@@ -84,26 +89,21 @@ def damage(r, ref, inp):
     inp["req_word"] = r.choice((1, 4, 0x100))
     return [dict(req_word=0), dict(req_word=1)]
   if q == 7:
-    inp["_w53"] = [(r.choice((C.RQ_CELL, C.DAMP_CELL)), "s16", r.choice((0, 40, 300, -300, 2000, -6000)))]
+    inp["cells"] = [(r.choice((C.RQ_CELL, C.DAMP_CELL)), "s16", r.choice((0, 40, 300, -300, 2000, -6000)))]
   else:
     inp["cal_poke" if r.random() < .5 else "cal6_poke"] = [[r.randrange(72), 1 << r.randrange(8)]] if r.random() < .03 else []
   return None
 
 
-def run(k, x, cave, syms, main_blk, Ref, tot, why):
-  """one seeded run; returns the longest call"""
+def run(k, x, build, Ref, tot, why):
+  """one seeded drive; returns the longest call in cycles"""
   r = random.Random(1000003 * k + 7)
-  p = TK.Pair(cave, syms, main_blk, None, Ref)
+  p = P.Pair(build, Ref)
   ref = p.ref
-  p.emu.flash_xor = lambda a, v: p.emu.flash.__setitem__(a, p.emu.flash[a] ^ v)
-  knot = C.ROM_LIM_KNOT                            # the one word of the raised ROM table the code reads itself
-  word = C.ROM_R_VALS[(knot - 0x5666C) // 2]
-  p.emu.flash[knot:knot + 2] = list(word.to_bytes(2, "big"))
-  ref.mem.wr(knot, "u16", word)
   feed, ramp = S.Feed(), S.Ramp(r.choice((5, 10, 25)))
-  v, acc, wh = float(r.choice((0, 30, 60, 78, 150, 205, 212, 230))), 0., 0.
+  v, acc, wh = float(r.choice((0, 30, 60, 78, 150, 205, 212, 230))), 0., 0.      # speed (0.5 km/h) and its change, wheel (1/16 deg)
   left = hand = tgt = gap = 0
-  mode, extra = "S", []
+  mode, extra = "S", []                            # frames: S standby, D drive, N none
   for t in range(x.ticks):
     if left <= 0:                                  # a new stretch of the drive
       left, acc = r.randint(40, 500), r.choice((0, 0, .01, .05, .17, -.05, -.17, .5, -.5))
@@ -143,7 +143,7 @@ def run(k, x, cave, syms, main_blk, Ref, tot, why):
       more = damage(r, ref, inp)
       extra = extra if more is None else more
     elif not x.clean and r.random() < .01:         # the cells are put right again
-      inp["_w53"] = [(C.RQ_CELL, "s16", 0), (C.DAMP_CELL, "s16", 0)]
+      inp["cells"] = [(C.RQ_CELL, "s16", 0), (C.DAMP_CELL, "s16", 0)]
       inp.update(spd_scale=8853, req_word=0)
     if x.focus == "raise_end":
       inp.update(called=True, stock_lim=(1400, 1700)[k & 1])
@@ -152,55 +152,50 @@ def run(k, x, cave, syms, main_blk, Ref, tot, why):
       if r.random() < .3:
         inp["slot_entry"] = s16(r.randint(-5000, 5000))
     elif t > 200 and x.focus == "request" and t % 900 > 500:
-      inp["_w53"] = [((C.RQ_CELL, C.DAMP_CELL)[k & 1], "s16", 2000)]
+      inp["cells"] = [((C.RQ_CELL, C.DAMP_CELL)[k & 1], "s16", 2000)]
     elif t > 200 and x.focus == "first_miss" and t % 700 in (300, 304, 308):
       inp["slot_entry"] = s16(-ref.mem.rd(C.SLOT, "s16") + r.choice((900, -900, 2500, -2500)) * (1 + (t % 700 - 300) // 4))
     try:
-      o, _, err = p.tick(inp)
+      out, diff = p.tick(inp)
     except (A.WidthError, A.SpecError) as e:       # a damaged word the reference refuses: the run ends here, counted
       tot["reference stopped"] += 1
       why.append((k, t, "reference stopped", str(e)[:120]))
       break
     tot["ticks"] += 1
-    if not o["called"]:
+    if not out["called"]:
       continue
     cells = {n: (p.emu.rd(*c), ref.mem.rd(*c)) for n, c in CELLS.items() if p.emu.rd(*c) != ref.mem.rd(*c)}
-    if err or cells:
+    if diff or cells:
       tot["different"] += 1
-      why.append((k, t, int(v), err[:3], cells))
+      why.append((k, t, int(v), diff[:3], cells))
       break
-    if o["steering"]:
+    if out["steering"]:
       tot["steering"] += 1
-      tot["over V5.2's limit"] += ref._dlim > C.stock_limit(int(v))
+      tot["over the stock limit"] += ref._dlim > C.stock_limit(int(v))
       tot["105 to 110 km/h"] += 210 <= v < 220
       tot["at the limit"] += abs(ref.st("d_pre")) >= ref._dlim
-    noted = [n for n in ("sec_n", "ow_n", "rb_n", "scl_l") if ref.st(n)]
     for n in ("sec_n", "ow_n", "rb_n"):
-      tot[f"wrong tick noted, {n}"] += ref.st(n) == C.WRONG_WIN
+      tot[f"wrong call noted, {n}"] += ref.st(n) == C.WRONG_WIN
+    noted = [n for n in ("sec_n", "ow_n", "rb_n", "scl_l") if ref.st(n)]
     if x.clean and noted:
       tot["alarm in a healthy run"] += 1
       why.append((k, t, int(v), "alarm", noted))
-  TK.PAIRS.clear()
-  return p.stats["max_cycles"]
+  return p.longest
 
 
 def main():
-  ap = argparse.ArgumentParser()
-  ap.add_argument("outdir")
-  for a in ("first", "runs", "ticks"):
-    ap.add_argument(a, type=int)
+  ap = argparse.ArgumentParser(usage=__doc__.split("\n\n")[2].strip(), add_help=True)
+  ap.add_argument("outdir", nargs="?", default=P.CAVE_DIR)
+  for a, d in (("first", 1), ("runs", 15), ("ticks", 3000)):
+    ap.add_argument(a, type=int, nargs="?", default=d)
   ap.add_argument("--clean", action="store_true")
   ap.add_argument("--focus", choices=FOCI, default="slow")
   ap.add_argument("--plant", choices=PLANTS)
   ap.add_argument("--set", type=int, choices=range(1, 11), default=5)
   x = ap.parse_args()
-  if not getattr(C, "REV6", False):
-    sys.exit("compare_ticks: needs the V6 spec (V6=1, EPS_SPEC_DIR=spec)")
-  blk, TK.CAL53, TK.CAL6 = C.v6_blobs("R-S1")
-  TK.ROM_VARIANT = 1
-  cave, syms, Ref = E.load_cave(x.outdir), E.syms_of(x.outdir), reference(x.plant)
+  build, Ref = P.Build(x.outdir), reference(x.plant)
   tot, why = collections.Counter(), []
-  longest = max(run(k, x, cave, syms, blk, Ref, tot, why) for k in range(x.first, x.first + x.runs))
+  longest = max(run(k, x, build, Ref, tot, why) for k in range(x.first, x.first + x.runs))
   bad = tot["different"] + tot["alarm in a healthy run"] + (tot["reference stopped"] if x.clean else 0)
   for w in why[:4]:
     print("  ", str(w)[:600])
