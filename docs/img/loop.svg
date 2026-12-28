@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 512" role="img" aria-labelledby="t d">
+<!-- Copyright (c) 2026-, Zeph Leggett. Part of zoompilot, MIT License, see LICENSE.md. -->
+<title id="t">The angle control loop</title>
+<desc id="d">Target angle, limit, smoothing, angle error, wheel speed error, torque limit, hand rule and torque slot are our code. Mazda's output and motor control follow. The measured wheel angle and speed close the loop.</desc>
+<style>
+text { font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328; }
+.s { font-size: 12px; fill: #59636e; }
+.b { font-weight: 600; }
+.c { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; fill: #59636e; }
+.m { text-anchor: middle; }
+.e { text-anchor: end; }
+.bg { fill: #ffffff; stroke: #d1d9e0; }
+.box { fill: #f6f8fa; stroke: #8c959f; }
+.our { fill: #ddebfb; stroke: #257de0; }
+.maz { fill: #fdeadf; stroke: #d65a1a; }
+.ln { fill: none; stroke: #59636e; stroke-width: 1.5; }
+.hd { fill: #59636e; }
+.grid { stroke: #d1d9e0; stroke-width: 1; }
+.l1 { fill: none; stroke: #257de0; stroke-width: 2.5; }
+.l2 { fill: none; stroke: #d65a1a; stroke-width: 2.5; stroke-dasharray: 7 4; }
+@media (prefers-color-scheme: dark) {
+text { fill: #f0f6fc; }
+.s, .c { fill: #9198a1; }
+.bg { fill: #0d1117; stroke: #3d444d; }
+.box { fill: #212830; stroke: #656c76; }
+.our { fill: #132f52; stroke: #338ced; }
+.maz { fill: #47230f; stroke: #e76624; }
+.ln { stroke: #9198a1; }
+.hd { fill: #9198a1; }
+.grid { stroke: #3d444d; }
+.l1 { stroke: #338ced; }
+.l2 { stroke: #e76624; }
+}
+</style>
+<rect class="bg" x="0.5" y="0.5" width="919" height="511" rx="8"/>
+<text x="24" y="32" class="b">From the target angle to the motor, once every 4 ms</text>
+<rect class="our" x="24" y="56" width="186" height="96" rx="6"/>
+<text x="117" y="78" class="b m">Target angle</text>
+<text x="117" y="95" class="s m">openpilot's CAN frame,</text>
+<text x="117" y="112" class="s m">100 times a second</text>
+<text x="117" y="141" class="c m">stage_intake</text>
+<rect class="our" x="246" y="56" width="186" height="96" rx="6"/>
+<text x="339" y="78" class="b m">Limit</text>
+<text x="339" y="95" class="s m">470 deg, less with speed</text>
+<text x="339" y="112" class="s m">(panda's rule)</text>
+<text x="339" y="141" class="c m">stage_clamp_v6</text>
+<rect class="our" x="468" y="56" width="186" height="96" rx="6"/>
+<text x="561" y="78" class="b m">Smooth</text>
+<text x="561" y="95" class="s m">250 deg/s at most,</text>
+<text x="561" y="112" class="s m">no jumps</text>
+<text x="561" y="141" class="c m">stage_shaper</text>
+<rect class="our" x="690" y="56" width="186" height="96" rx="6"/>
+<text x="783" y="78" class="b m">Angle error</text>
+<text x="783" y="95" class="s m">asks for a wheel speed</text>
+<text x="783" y="141" class="c m">stage_loop</text>
+<rect class="our" x="690" y="210" width="186" height="96" rx="6"/>
+<text x="783" y="232" class="b m">Wheel speed error</text>
+<text x="783" y="249" class="s m">asks for a torque</text>
+<text x="783" y="295" class="c m">stage_loop</text>
+<rect class="our" x="468" y="210" width="186" height="96" rx="6"/>
+<text x="561" y="232" class="b m">Torque limit</text>
+<text x="561" y="249" class="s m">by speed, see the</text>
+<text x="561" y="266" class="s m">chart further down</text>
+<text x="561" y="295" class="c m">d_limit_v6</text>
+<rect class="our" x="246" y="210" width="186" height="96" rx="6"/>
+<text x="339" y="232" class="b m">Your hand</text>
+<text x="339" y="249" class="s m">less torque from 2.4 Nm,</text>
+<text x="339" y="266" class="s m">none at 3.6 Nm</text>
+<text x="339" y="295" class="c m">stage_law</text>
+<rect class="our" x="24" y="210" width="186" height="96" rx="6"/>
+<text x="117" y="232" class="b m">Slot</text>
+<text x="117" y="249" class="s m">our only way out:</text>
+<text x="117" y="266" class="s m">Mazda's torque request</text>
+<text x="117" y="295" class="c m">write_slot</text>
+<rect class="maz" x="24" y="364" width="186" height="96" rx="6"/>
+<text x="117" y="386" class="b m">Mazda's output</text>
+<text x="117" y="403" class="s m">its torque limit (raised),</text>
+<text x="117" y="420" class="s m">slew limit and checks</text>
+<text x="117" y="449" class="c m">0x4A43A</text>
+<rect class="maz" x="246" y="364" width="186" height="96" rx="6"/>
+<text x="339" y="386" class="b m">Mazda's motor control</text>
+<text x="339" y="403" class="s m">adds the power assist</text>
+<rect class="box" x="468" y="364" width="186" height="96" rx="6"/>
+<text x="561" y="386" class="b m">Motor and wheel</text>
+<text x="561" y="403" class="s m">your hands act here too</text>
+<rect class="our" x="690" y="364" width="186" height="96" rx="6"/>
+<text x="783" y="386" class="b m">Measured angle</text>
+<text x="783" y="403" class="s m">motor angle sensor, zero</text>
+<text x="783" y="420" class="s m">from the car's angle sensor</text>
+<text x="783" y="449" class="c m">stage_feedback</text>
+<path class="ln" d="M210 104.0H240"/>
+<path class="hd" d="M245 104l-8 -4L237 108z"/>
+<path class="ln" d="M246 258.0H216"/>
+<path class="hd" d="M211 258l8 -4L219 262z"/>
+<path class="ln" d="M210 412.0H240"/>
+<path class="hd" d="M245 412l-8 -4L237 416z"/>
+<path class="ln" d="M432 104.0H462"/>
+<path class="hd" d="M467 104l-8 -4L459 108z"/>
+<path class="ln" d="M468 258.0H438"/>
+<path class="hd" d="M433 258l8 -4L441 262z"/>
+<path class="ln" d="M432 412.0H462"/>
+<path class="hd" d="M467 412l-8 -4L459 416z"/>
+<path class="ln" d="M654 104.0H684"/>
+<path class="hd" d="M689 104l-8 -4L681 108z"/>
+<path class="ln" d="M690 258.0H660"/>
+<path class="hd" d="M655 258l8 -4L663 262z"/>
+<path class="ln" d="M654 412.0H684"/>
+<path class="hd" d="M689 412l-8 -4L681 416z"/>
+<path class="ln" d="M783.0 152V204"/>
+<path class="hd" d="M783 209l-4 -8L787 201z"/>
+<path class="ln" d="M117.0 306V358"/>
+<path class="hd" d="M117 363l-4 -8L121 355z"/>
+<path class="ln" d="M783.0 364V312"/>
+<path class="hd" d="M783 307l-4 8L787 315z"/>
+<path class="ln" d="M876 412.0H898V104.0H882"/>
+<path class="hd" d="M877 104l8 -4L885 108z"/>
+<text x="791" y="339" class="s">speed</text>
+<text x="892" y="188" class="s e">angle</text>
+<rect class="our" x="24" y="480" width="16" height="14" rx="3"/>
+<text x="46" y="492" class="s">our code</text>
+<rect class="maz" x="130" y="480" width="16" height="14" rx="3"/>
+<text x="152" y="492" class="s">Mazda's code, unchanged</text>
+<rect class="box" x="330" y="480" width="16" height="14" rx="3"/>
+<text x="352" y="492" class="s">outside the code</text>
+</svg>

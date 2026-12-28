@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 356" role="img" aria-labelledby="t d">
+<!-- Copyright (c) 2026-, Zeph Leggett. Part of zoompilot, MIT License, see LICENSE.md. -->
+<title id="t">Where our code is in the flash</title>
+<desc id="d">The flash from 0 to 0x5FFFF. The boot block at the start is never written. Our code is in four empty places at 0x479F0, 0x4BB00, 0x574B0 and 0x5B1DC.</desc>
+<style>
+text { font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328; }
+.s { font-size: 12px; fill: #59636e; }
+.b { font-weight: 600; }
+.c { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; fill: #59636e; }
+.m { text-anchor: middle; }
+.e { text-anchor: end; }
+.bg { fill: #ffffff; stroke: #d1d9e0; }
+.box { fill: #f6f8fa; stroke: #8c959f; }
+.our { fill: #ddebfb; stroke: #257de0; }
+.maz { fill: #fdeadf; stroke: #d65a1a; }
+.ln { fill: none; stroke: #59636e; stroke-width: 1.5; }
+.hd { fill: #59636e; }
+.grid { stroke: #d1d9e0; stroke-width: 1; }
+.l1 { fill: none; stroke: #257de0; stroke-width: 2.5; }
+.l2 { fill: none; stroke: #d65a1a; stroke-width: 2.5; stroke-dasharray: 7 4; }
+@media (prefers-color-scheme: dark) {
+text { fill: #f0f6fc; }
+.s, .c { fill: #9198a1; }
+.bg { fill: #0d1117; stroke: #3d444d; }
+.box { fill: #212830; stroke: #656c76; }
+.our { fill: #132f52; stroke: #338ced; }
+.maz { fill: #47230f; stroke: #e76624; }
+.ln { stroke: #9198a1; }
+.hd { fill: #9198a1; }
+.grid { stroke: #3d444d; }
+.l1 { stroke: #338ced; }
+.l2 { stroke: #e76624; }
+}
+</style>
+<rect class="bg" x="0.5" y="0.5" width="919" height="355" rx="8"/>
+<text x="24" y="32" class="b">The flash, 0x00000 to 0x5FFFF</text>
+<rect class="box" x="24" y="84" width="872" height="46" rx="4"/>
+<rect class="maz" x="24" y="84" width="72.6667" height="46" rx="4"/>
+<text x="60.3333" y="112" class="s m">boot</text>
+<text x="351" y="112" class="s m">Mazda's application</text>
+<rect class="our" x="674.558" y="84" width="4" height="46" rx="0"/>
+<text x="676.558" y="76" class="b m">4</text>
+<rect class="our" x="711.495" y="84" width="39.1719" height="46" rx="0"/>
+<text x="731.081" y="76" class="b m">1</text>
+<rect class="our" x="816.911" y="84" width="4.09814" height="46" rx="0"/>
+<text x="818.96" y="76" class="b m">3</text>
+<rect class="our" x="851.639" y="84" width="7.99227" height="46" rx="0"/>
+<text x="855.635" y="76" class="b m">2</text>
+<path class="hd" d="M288.0 133l-4 8h8z"/>
+<path class="hd" d="M314.6 133l-4 8h8z"/>
+<path class="hd" d="M532.0 133l-4 8h8z"/>
+<path class="hd" d="M630.6 133l-4 8h8z"/>
+<path class="hd" d="M684.8 133l-4 8h8z"/>
+<path class="hd" d="M808.8 133l-4 8h8z"/>
+<path class="hd" d="M895.7 133l-4 8h8z"/>
+<path class="hd" d="M24 164l-4 8h8z"/>
+<text x="36" y="173" class="s">small changes to Mazda's bytes (table below)</text>
+<rect class="maz" x="330" y="161" width="16" height="14" rx="3"/>
+<text x="352" y="173" class="s">boot block, never written</text>
+<rect class="our" x="530" y="161" width="16" height="14" rx="3"/>
+<text x="552" y="173" class="s">our code and calibration, in space Mazda left empty</text>
+<text x="30" y="223" class="b">1</text>
+<text x="52" y="223" class="c">0x4BB00</text>
+<text x="130" y="223">the control loop, telemetry, start-up wait, main calibration</text>
+<rect class="our" x="590" y="210" width="200" height="18" rx="3"/>
+<text x="800" y="224" class="s">13.2 + 4.0 KB</text>
+<text x="30" y="257" class="b">2</text>
+<text x="52" y="257" class="c">0x5B1DC</text>
+<text x="130" y="257">the order of a tick, checks of the EPS and of our output</text>
+<rect class="our" x="590" y="244" width="40.8117" height="18" rx="3"/>
+<text x="640.812" y="258" class="s">3.5 KB</text>
+<text x="30" y="291" class="b">3</text>
+<text x="52" y="291" class="c">0x574B0</text>
+<text x="130" y="291">what goes with the higher torque: fade, faster release</text>
+<rect class="our" x="590" y="278" width="20.7686" height="18" rx="3"/>
+<text x="620.769" y="292" class="s">1.8 KB</text>
+<text x="30" y="325" class="b">4</text>
+<text x="52" y="325" class="c">0x479F0</text>
+<text x="130" y="325">torque limit by speed, second computation</text>
+<rect class="our" x="590" y="312" width="17.5944" height="18" rx="3"/>
+<text x="617.594" y="326" class="s">1.5 KB</text>
+</svg>

@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 430" role="img" aria-labelledby="t d">
+<!-- Copyright (c) 2026-, Zeph Leggett. Part of zoompilot, MIT License, see LICENSE.md. -->
+<title id="t">Highest lane keep torque by speed</title>
+<desc id="d">Mazda: 100 % up to 12 mph, 80 % at 25, 50 % from 31 mph. This firmware: 107 % at 12 mph, 82 % at 25, 69 % at 31, 67 % at 37, 50 % from 65 mph.</desc>
+<style>
+text { font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328; }
+.s { font-size: 12px; fill: #59636e; }
+.b { font-weight: 600; }
+.c { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; fill: #59636e; }
+.m { text-anchor: middle; }
+.e { text-anchor: end; }
+.bg { fill: #ffffff; stroke: #d1d9e0; }
+.box { fill: #f6f8fa; stroke: #8c959f; }
+.our { fill: #ddebfb; stroke: #257de0; }
+.maz { fill: #fdeadf; stroke: #d65a1a; }
+.ln { fill: none; stroke: #59636e; stroke-width: 1.5; }
+.hd { fill: #59636e; }
+.grid { stroke: #d1d9e0; stroke-width: 1; }
+.l1 { fill: none; stroke: #257de0; stroke-width: 2.5; }
+.l2 { fill: none; stroke: #d65a1a; stroke-width: 2.5; stroke-dasharray: 7 4; }
+@media (prefers-color-scheme: dark) {
+text { fill: #f0f6fc; }
+.s, .c { fill: #9198a1; }
+.bg { fill: #0d1117; stroke: #3d444d; }
+.box { fill: #212830; stroke: #656c76; }
+.our { fill: #132f52; stroke: #338ced; }
+.maz { fill: #47230f; stroke: #e76624; }
+.ln { stroke: #9198a1; }
+.hd { fill: #9198a1; }
+.grid { stroke: #3d444d; }
+.l1 { stroke: #338ced; }
+.l2 { stroke: #e76624; }
+}
+</style>
+<rect class="bg" x="0.5" y="0.5" width="859" height="429" rx="8"/>
+<text x="24" y="32" class="b">Highest lane keep torque by speed</text>
+<text x="24" y="51" class="s">100 % is Mazda's highest limit</text>
+<path class="grid" d="M70 360H780"/>
+<text x="60" y="364" class="s e">0 %</text>
+<path class="grid" d="M70 311.667H780"/>
+<text x="60" y="315.667" class="s e">20 %</text>
+<path class="grid" d="M70 263.333H780"/>
+<text x="60" y="267.333" class="s e">40 %</text>
+<path class="grid" d="M70 215H780"/>
+<text x="60" y="219" class="s e">60 %</text>
+<path class="grid" d="M70 166.667H780"/>
+<text x="60" y="170.667" class="s e">80 %</text>
+<path class="grid" d="M70 118.333H780"/>
+<text x="60" y="122.333" class="s e">100 %</text>
+<path class="grid" d="M70 70H780"/>
+<text x="60" y="74" class="s e">120 %</text>
+<text x="70" y="380" class="s m">0</text>
+<text x="158.75" y="380" class="s m">10</text>
+<text x="247.5" y="380" class="s m">20</text>
+<text x="336.25" y="380" class="s m">30</text>
+<text x="425" y="380" class="s m">40</text>
+<text x="513.75" y="380" class="s m">50</text>
+<text x="602.5" y="380" class="s m">60</text>
+<text x="691.25" y="380" class="s m">70</text>
+<text x="780" y="380" class="s m">80</text>
+<text x="425" y="402" class="s m">mph</text>
+<path class="l2" d="M70.0 118.3L180.3 118.3L290.5 166.7L345.7 239.2L780.0 239.2"/>
+<path class="l1" d="M70.0 100.7L180.3 100.7L290.5 161.3L318.2 190.0L646.1 239.2L780.0 239.2"/>
+<text x="407.25" y="181.167" class="b">this firmware</text>
+<text x="286.55" y="219.833" class="b e">Mazda</text>
+<text x="660.188" y="224.667" class="s">the same from 65 mph</text>
+<path class="l1" d="M640 30h28"/>
+<text x="676" y="35" class="s">this firmware</text>
+<path class="l2" d="M780 30h28"/>
+<text x="816" y="35" class="s">Mazda</text>
+</svg>
