@@ -2715,15 +2715,17 @@ def v6_clamp_row():
   return json.loads(raw)
 
 
-# D08a 9 (no image over REL_T0 for a car) is replaced for ONE image (REVIEW_cure.md Q): step 9 brings its slots to 0 within REL_TICKS_MAX.
+# D08a 9 (no image over REL_T0 for a car) is replaced for TWO images (REVIEW_cure.md Q; the second has the first one's ceilings and table, on every
+# assist set): step 9 brings their slots to 0 within REL_TICKS_MAX.
 # PROPOSAL, not in force until the reviewer agrees. (whole sha256, largest commanded ceiling, largest word of the limit table)
-V6_OVER_REL_T0 = ("19393dc82d1a317326345b8faa19387c25295dc0de23da93e0667cd013ee8c08", 1850, 1887)
+V6_OVER_REL_T0 = {"19393dc82d1a317326345b8faa19387c25295dc0de23da93e0667cd013ee8c08": (1850, 1887),
+                  "59f571e2d2d318f991e5ac56a5ca1f1a32407a431219e69ab7037013b41945d7": (1850, 1887)}
 
 
 def v6_over_ok(image_sha, ceiling, table):
-  """May an image with these two numbers, read from its own bytes, be for a car: under REL_T0, or the one image and no more than its two numbers"""
-  sha, c, t = V6_OVER_REL_T0
-  return max(ceiling, table) <= REL_T0 or (image_sha == sha and ceiling <= c and table <= t and REL_FAST_D * REL_TICKS_MAX >= c)
+  """May an image with these two numbers, read from its own bytes, be for a car: under REL_T0, or one of the two images and no more than its two numbers"""
+  c, t = V6_OVER_REL_T0.get(image_sha, (0, 0))
+  return max(ceiling, table) <= REL_T0 or (ceiling <= c and table <= t and REL_FAST_D * REL_TICKS_MAX >= c)
 
 
 def v6_for_car(name, image_sha=None):

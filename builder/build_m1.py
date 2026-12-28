@@ -2272,7 +2272,7 @@ class Build:
         for k, v in want.items():
           if s.get(k) != v:
             probs.append(f"proof stamp {k} = {s.get(k)!r}, need {v!r}")
-        if self.rev6 and V6FL.applies(image_sha):      # one image, the reviewer's fixed list in place of the old suite; image_sha is this build's own
+        if self.rev6 and V6FL.applies(image_sha):      # two images, the reviewer's fixed list of each in place of the old suite; image_sha is this build's own
           fixed = True
           probs += V6FL.problems(s, image_sha)
         else:
@@ -2301,7 +2301,7 @@ class Build:
       raise BuildError("car build refused: " + "; ".join(probs))
     if self.rev6:
       self.ok("E.1c", "consts.v6_for_car says this image may be for a car, and its own cal6 agrees with its name")
-    self.ok("E.2", "proof stamp names this cave, spec and image; " + (V6FL.said() if fixed else "all WP8 proofs pass"))
+    self.ok("E.2", "proof stamp names this cave, spec and image; " + (V6FL.said(image_sha) if fixed else "all WP8 proofs pass"))
     self.ok("E.3", "owner decision names this image")
 
   # step 8 -----------------------------------------------------------------------------------------------------------
@@ -2324,7 +2324,7 @@ class Build:
         raise BuildError(f"CAL_ID: {e}") from None
     os.makedirs(self.a.out, exist_ok=True)
     banner = ("TEST IMAGE: built with serialise_cal(for_car=False). NOT FOR A CAR. Never flash this file to a vehicle."
-              if kind == "TEST" else f"CAR candidate for one image only: {V6FL.said()}. Emulator-proven only." if self.rev6 and V6FL.applies(ih) else
+              if kind == "TEST" else f"CAR candidate for one image only: {V6FL.said(ih)}. Emulator-proven only." if self.rev6 and V6FL.applies(ih) else
               "CAR candidate: every builder gate passed. Emulator-proven only.")
     files = {}
     files[stem + ".bin"] = img

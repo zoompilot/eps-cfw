@@ -24,7 +24,9 @@ def test_the_owners_values_are_r_s1s_alone():
   for name in set(C.V6_CALS) - {"R-S1"}:
     assert named(C.v6_own_refusals(C.v6_cal(name)[0])), name
   assert not C.v6_for_car("R-S1")
-  assert [C.v6_for_car("R-S1", sha) for sha in C.V6_HOLD_LIFTED_FOR] == [True, False]      # the hold is lifted for both, v6_over_ok allows the first alone
+  assert [C.v6_for_car("R-S1", sha) for sha in C.V6_HOLD_LIFTED_FOR] == [True, True] and set(C.V6_HOLD_LIFTED_FOR) == set(C.V6_OVER_REL_T0)
+  for sha in C.V6_HOLD_LIFTED_FOR:      # for these bytes and no more than their two numbers
+    assert C.v6_over_ok(sha, 1850, 1887) and not C.v6_over_ok(sha, 1851, 1887) and not C.v6_over_ok(sha, 1850, 1888) and not C.v6_over_ok("0" + sha[1:], 1850, 1887)
 
 
 def test_each_word_planted():

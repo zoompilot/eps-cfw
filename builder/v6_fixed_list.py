@@ -4,7 +4,8 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-The proof form for ONE image: the reviewer's fixed list (REVIEW_cure.md, S and W) in place of the old suite and v6_gate's sections, which never ran on it. Every other image keeps the old rule.
+The proof form for TWO images, each with a list of its own. The first, 19393dc8: the reviewer's fixed list (REVIEW_cure.md, S and W) in place of the old suite and v6_gate's sections, which never ran on it. The second, 59f571e2 (the same firmware raised on every
+assist set): what was run on it, and what is carried over from the first (NAMES_ALL). Every other image keeps the old rule.
 
 The stamp's part, and nothing of the old form beside it:
   "v6_fixed_list": {"format": FORMAT, "image_sha256": the image, "rows": [{"name", "result", "ran_on", "logs": [{"path", "sha256"}, ...]}, ...]}
@@ -119,18 +120,38 @@ NAMES = {
 TABLE_SHA256 = "f3880338f227d2f750fb20a6a5184fbce30c1c66eb47115197fa997972b1aa5e"
 RULING = ("zoompilot-research/eps_angle/v6_2026-12-21/decisions/REVIEW_gate_19393dc8.md", "4dbeaf01f2d626be64f9f96e2eb890fa85870ab0ed201276010635c3c7beae6c")
 # --- end
+# 59f571e2: rows_59f571e2.json. Set 5 is the first image's, and every set is set 5's, call for call; its gaps are the first image's and three of its own
+IMAGE_ALL = "59f571e2d2d318f991e5ac56a5ca1f1a32407a431219e69ab7037013b41945d7"
+NAMES_ALL = {
+  MET: ("both_images_from_source", "what_changed", "set_5_same_as_19393dc8", "every_set_same_as_set_5", "against_the_spec", "output_check_code", "spec_tests", "builder_tests",
+        "start_up", "whole_firmware_on_a_drive"),
+  NOT_MET: ("carried_not_met",),
+  GAP: ("carried_gaps", "gap_this_image_in_a_car", "gap_other_sets_plant_and_hand", "gap_other_sets_whole_firmware"),
+  REPLACED: {},
+  NOT_APPLY: (),
+}
+TABLE_ALL = "a3564c3f189a4daa4f5de4db344e9525cf79d883212811155e03cac68c2ba561"
+RULING_ALL = ("zoompilot-research/eps_angle/v6_all_2026-12-27/decisions/REVIEW_59f571e2_2.md", "4e143601b9cbfc7659e7939dc5e6c28ecfd5cd88962316ec5a7ef066cf7346cd")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))      # paths in the stamp are relative to the folder beside this checkout, where the private proof record lies
 
 
 def applies(image_sha):
-  return image_sha == IMAGE
+  return image_sha in (IMAGE, IMAGE_ALL)
 
 
-def said():
+def form(image_sha):
+  """(names, table checksum, ruling) of this image's own list; read here, so that one image's list never serves the other"""
+  return (NAMES_ALL, TABLE_ALL, RULING_ALL) if image_sha == IMAGE_ALL else (NAMES, TABLE_SHA256, RULING)
+
+
+def said(image_sha=IMAGE):
   """how this image was judged, for the builder's own texts"""
-  n = {k: len(NAMES[k]) for k in KINDS}
+  names = form(image_sha)[0]
+  n = {k: len(names[k]) for k in KINDS}
+  more = ("; two of these rows stand for the 12 rows not met and the 17 gaps of 19393dc8, which were accepted for a CX-5 on assist set 5 only"
+          if image_sha == IMAGE_ALL else "")
   return (f"the old proof suite (WP8 and V6's sections) did not run on this image; the reviewer's fixed list was used in its place: {sum(n.values())} rows, {n[MET]} met, "
-          f"{n[NOT_MET]} not met as written (no objection), {n[GAP]} gaps (not run), {n[REPLACED]} not run and replaced by other rows, {n[NOT_APPLY]} don't apply")
+          f"{n[NOT_MET]} not met as written (no objection), {n[GAP]} gaps (not run), {n[REPLACED]} not run and replaced by other rows, {n[NOT_APPLY]} don't apply{more}")
 
 
 def table_sha(rows):
@@ -157,13 +178,14 @@ def problems(stamp, image_sha, root=None):
   """every reason why this stamp doesn't show the reviewer's list for this image; [] = it does"""
   root = root or ROOT
   if not applies(image_sha):
-    return [f"the fixed list is for {IMAGE[:12]} only, not for {str(image_sha)[:12]}"]
-  want = {n: k for k in KINDS for n in NAMES[k]}
-  if TABLE_SHA256 is None or RULING is None or not NAMES[MET]:
+    return [f"the fixed lists are for {IMAGE[:12]} and {IMAGE_ALL[:12]} only, not for {str(image_sha)[:12]}"]
+  names_of, table, ruling = form(image_sha)
+  want = {n: k for k in KINDS for n in names_of[k]}
+  if table is None or ruling is None or not names_of[MET]:
     return ["the fixed list: the reviewer's rows are not typed in yet (NAMES, TABLE_SHA256, RULING)"]
-  if len(want) != sum(len(NAMES[k]) for k in KINDS):
+  if len(want) != sum(len(names_of[k]) for k in KINDS):
     return ["the fixed list: a name is typed twice in NAMES"]
-  out = [w for w in (file_problem(*RULING, root),) if w]
+  out = [w for w in (file_problem(*ruling, root),) if w]
   out += [f"the stamp carries {k} of the old form beside the fixed list" for k in ("proofs", "v6_sections", "v6_images") if k in stamp]
   L = stamp.get("v6_fixed_list")
   if not isinstance(L, dict) or set(L) != {"format", "image_sha256", "rows"} or not isinstance(L["rows"], list):
@@ -185,7 +207,7 @@ def problems(stamp, image_sha, root=None):
     if r.get("result") != k:
       why.append(f"result {r.get('result')!r}, the reviewer's is {k!r}")
     if k == REPLACED:
-      by = NAMES[REPLACED][n]
+      by = names_of[REPLACED][n]
       if r.get("by") != list(by):
         why.append(f"replaced by {r.get('by')!r}, the reviewer names {list(by)!r}")
       if not by or any(want.get(b) not in (MET, NOT_MET) for b in by):
@@ -203,6 +225,6 @@ def problems(stamp, image_sha, root=None):
       why += [w for x in logs if (w := file_problem(x["path"], x["sha256"], root))]
     if why:
       out.append(f"row {n!r}: " + "; ".join(why))
-  if table_sha(L["rows"]) != TABLE_SHA256:
-    out.append(f"the table is not the one the reviewer read ({table_sha(L['rows'])[:12]}, not {TABLE_SHA256[:12]})")
+  if table_sha(L["rows"]) != table:
+    out.append(f"the table is not the one the reviewer read ({table_sha(L['rows'])[:12]}, not {table[:12]})")
   return out

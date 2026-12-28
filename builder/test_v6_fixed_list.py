@@ -148,9 +148,9 @@ class FixedList(unittest.TestCase):
   def test_other_image(self):
     other = "0" + F.IMAGE[1:]
     self.assertFalse(F.applies(other) or F.applies(F.IMAGE[:12]) or F.applies(None))
-    self.refused(self.ask(image=other), "for 19393dc82d1a only")
+    self.refused(self.ask(image=other), "for 19393dc82d1a and 59f571e2d2d3 only")
     self.assertFalse(F.applies(TRIAL))
-    self.refused(self.ask(image=TRIAL), "for 19393dc82d1a only, not for 2ff6f3af7a8c")
+    self.refused(self.ask(image=TRIAL), "for 19393dc82d1a and 59f571e2d2d3 only, not for 2ff6f3af7a8c")
     s = {"v6_fixed_list": {"format": F.FORMAT, "image_sha256": other, "rows": self.rows}}
     self.refused(F.problems(s, F.IMAGE, self.root), "the fixed list is for image")
 
@@ -169,6 +169,54 @@ class FixedList(unittest.TestCase):
     for k in ("TABLE_SHA256", "RULING"):
       with mock.patch.object(F, k, None):
         self.refused(F.problems({"v6_fixed_list": {"format": F.FORMAT, "image_sha256": F.IMAGE, "rows": self.rows}}, F.IMAGE, self.root), "not typed in yet")
+
+
+class SecondImage(unittest.TestCase):
+  """59f571e2 has its own list: the form is the same code, so here only that each image is asked for its own rows, checksum and ruling"""
+  def setUp(self):
+    d = tempfile.TemporaryDirectory()
+    self.addCleanup(d.cleanup)
+    self.root = d.name
+    for n in ("a.txt", "ruling.md"):
+      with open(os.path.join(self.root, n), "wb") as f:
+        f.write(b"a\n")
+    self.rows = [dict(name="a", result=F.MET, ran_on="made up", logs=[{"path": "a.txt", "sha256": sha(b"a\n")}]), dict(name="g", result=F.GAP, ran_on="no car", logs=[], why="no time")]
+    p = mock.patch.multiple(F, NAMES_ALL={F.MET: ("a",), F.NOT_MET: (), F.GAP: ("g",), F.REPLACED: {}, F.NOT_APPLY: ()}, TABLE_ALL=F.table_sha(self.rows),
+                            RULING_ALL=("ruling.md", sha(b"a\n")))
+    p.start()
+    self.addCleanup(p.stop)
+
+  def ask(self, rows=None, image=F.IMAGE_ALL, says=None):
+    return F.problems({"v6_fixed_list": {"format": F.FORMAT, "image_sha256": says or image, "rows": self.rows if rows is None else rows}}, image, self.root)
+
+  def test_its_own_list(self):
+    self.assertEqual(self.ask(), [])
+    self.assertIn("2 rows, 1 met, 0 not met as written (no objection), 1 gaps (not run)", F.said(F.IMAGE_ALL))
+    self.assertIn("141 rows", F.said())
+
+  def test_one_list_never_serves_the_other(self):
+    self.assertTrue(any("missing" in g for g in self.ask(image=F.IMAGE)))
+    self.assertTrue(any("the fixed list is for image 19393dc82d1a" in g for g in self.ask(says=F.IMAGE)))
+
+  def test_planted(self):
+    for rows, text in ((self.rows[:1], "row 'g': missing"), ([dict(self.rows[0], ran_on="x"), self.rows[1]], "not the one the reviewer read"),
+                       ([self.rows[0], dict(name="g", result=F.MET, ran_on="x", logs=self.rows[0]["logs"])], "result 'met', the reviewer's is")):
+      self.assertTrue(any(text in g for g in self.ask(rows)), text)
+    with open(os.path.join(self.root, "ruling.md"), "ab") as f:
+      f.write(b"later\n")
+    self.assertTrue(any("ruling.md has" in g for g in self.ask()))
+
+  def test_no_ruling_refuses(self):
+    with mock.patch.object(F, "RULING_ALL", None):
+      self.assertTrue(any("not typed in yet" in g for g in self.ask()))
+
+  def test_typed_in(self):
+    if not os.environ.get("EPS_PROOF_ROWS_ALL"):
+      self.skipTest("EPS_PROOF_ROWS_ALL unset: the private proof list isn't in this repo")
+    mock.patch.stopall()
+    with open(os.environ["EPS_PROOF_ROWS_ALL"]) as f:
+      rows = json.load(f)
+    self.assertEqual(F.problems({"v6_fixed_list": {"format": F.FORMAT, "image_sha256": F.IMAGE_ALL, "rows": rows}}, F.IMAGE_ALL), [])
 
 
 class TypedIn(unittest.TestCase):

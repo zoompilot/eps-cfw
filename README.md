@@ -59,7 +59,7 @@ You should get exactly this image (V6, BUILD `0x16`, CAL_ID `0x3FB6`):
 59f571e2d2d318f991e5ac56a5ca1f1a32407a431219e69ab7037013b41945d7
 ```
 
-It is a test build and has not been in a car. The image of 2026-12-24 (`19393dc8`, CAL_ID `0x1A15`), raised on assist
+This command makes a test build. The image has not been in a car. The image of 2026-12-24 (`19393dc8`, CAL_ID `0x1A15`), raised on assist
 setting 5 alone, is the one that has.
 
 ## Test
