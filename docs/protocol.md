@@ -216,7 +216,7 @@ THETA is the angle the EPS steers by. It includes TRIM, which fades in from 40 t
 | 7 | AUTHORITY_ZERO | The driver has taken over | By itself, 0.1 s after the hand lets go |
 | 8 | STOCK_INHIBIT | Mazda's lane keep isn't active, or MODE, SERVICE or SET_BAD | With STANDBY, once the cause is gone |
 | 9 | ANGLE_MISMATCH | Motor angle and steering sensor drifted apart | With STANDBY |
-| 10 | CAL_INVALID | Calibration damaged. FAULT can be 0 | At restart |
+| 10 | CAL_INVALID | Calibration damaged, or Mazda's scale factor for the torque request outside 128 to 1024. FAULT can be 0 | Calibration: at restart. Scale factor: by itself |
 | 11 | SPEED_INVALID | Speed not trusted | By itself |
 | 12 | CALL_GAP | Mazda's code skipped the controller. Counter 0, one frame | With STANDBY |
 | 13 | STATE_FAULT | The controller's memory was damaged and is set up again. One frame | With STANDBY |
@@ -228,8 +228,8 @@ THETA is the angle the EPS steers by. It includes TRIM, which fades in from 40 t
 - "With STANDBY" means one good STANDBY frame, then DRIVE.
 - Reason 8 lasts until restart if MODE is set, or if a memory check has set Mazda's own lane-keep fault. Power assist
   stays on.
-- With 10 and 13 the torque goes to zero at once, and with 14 if the controller's own value was refused. The others use
-  the ramp.
+- With 10, 12 and 13 the torque goes to zero at once, and with 14 if the controller's own value was refused. The others
+  use the ramp.
 
 openpilot is stricter than the EPS: after 14 or 15 it doesn't steer again until the car is restarted.
 
